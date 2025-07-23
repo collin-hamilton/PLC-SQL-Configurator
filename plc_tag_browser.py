@@ -4,6 +4,9 @@ from pycomm3 import LogixDriver
 import pyodbc
 import datetime
 
+# store tag definitions from the PLC after browsing
+TAG_DEFS = {}
+
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
@@ -22,10 +25,14 @@ def connect_and_browse():
     browse_btn.config(state="disabled")
     root.update()
 
+    global TAG_DEFS
+
     try:
         with LogixDriver(plc_ip) as plc:
             tags = plc.get_tag_list('*')
-        tag_names = [t['tag_name'] for t in tags]
+
+        TAG_DEFS = {t['tag_name']: t for t in tags}
+        tag_names = list(TAG_DEFS.keys())
 
         available_listbox.delete(0, tk.END)
         selected_listbox.delete(0, tk.END)
@@ -125,11 +132,70 @@ mid_frame.pack(side="left", padx=5)
 
 def add_selected():
     indices = available_listbox.curselection()
-    for idx in reversed(indices):
-        tag = available_listbox.get(idx)
-        available_listbox.delete(idx)
-        if tag not in selected_listbox.get(0, tk.END):
-            selected_listbox.insert(tk.END, tag)
+    if not indices:
+        return
+
+    plc_ip = ip_entry.get().strip()
+
+    try:
+        with LogixDriver(plc_ip) as plc:
+            for idx in reversed(indices):
+                tag = available_listbox.get(idx)
+                available_listbox.delete(idx)
+
+                # check if tag is a structured value to allow field selection
+                fields = None
+                try:
+                    res = plc.read(tag)
+                    if res is not None and isinstance(res.value, dict):
+                        fields = list(res.value.keys())
+                except Exception:
+                    # ignore read errors and just add whole tag
+                    fields = None
+
+                if fields:
+                    chosen = _select_fields_dialog(tag, fields)
+                    if chosen:
+                        for field in chosen:
+                            entry = f"{tag}.{field}"
+                            if entry not in selected_listbox.get(0, tk.END):
+                                selected_listbox.insert(tk.END, entry)
+                        continue
+
+                if tag not in selected_listbox.get(0, tk.END):
+                    selected_listbox.insert(tk.END, tag)
+    except Exception as e:
+        messagebox.showerror("Read error", str(e))
+
+
+def _select_fields_dialog(tag, fields):
+    """Prompt the user to choose fields from a structured tag."""
+    win = tk.Toplevel(root)
+    win.title(f"Select fields for {tag}")
+
+    ttk.Label(win, text=f"Select fields to import from {tag}:").pack(anchor="w", padx=10, pady=(10, 0))
+
+    vars_ = {}
+    for field in fields:
+        var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text=field, variable=var).pack(anchor="w", padx=10)
+        vars_[field] = var
+
+    ttk.Label(win, text="Leave all unchecked to import the entire tag").pack(anchor="w", padx=10, pady=(5, 0))
+
+    result = []
+
+    def _ok():
+        for f, v in vars_.items():
+            if v.get():
+                result.append(f)
+        win.destroy()
+
+    ttk.Button(win, text="OK", command=_ok).pack(pady=10)
+
+    win.grab_set()
+    root.wait_window(win)
+    return result
 
 
 def remove_selected():
