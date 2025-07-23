@@ -201,10 +201,16 @@ def _select_fields_dialog(tag, fields):
 def remove_selected():
     indices = selected_listbox.curselection()
     for idx in reversed(indices):
-        tag = selected_listbox.get(idx)
+        entry = selected_listbox.get(idx)
         selected_listbox.delete(idx)
-        if tag not in available_listbox.get(0, tk.END):
-            available_listbox.insert(tk.END, tag)
+
+        base = entry.split(".")[0]
+        remaining = selected_listbox.get(0, tk.END)
+        still_selected = any(
+            item == base or item.startswith(f"{base}.") for item in remaining
+        )
+        if not still_selected and base not in available_listbox.get(0, tk.END):
+            available_listbox.insert(tk.END, base)
 
 
 add_btn = ttk.Button(mid_frame, text="->", command=add_selected)
