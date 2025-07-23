@@ -143,6 +143,12 @@ class RunnerApp:
 
 
 if __name__ == "__main__":
+    cfg = load_config()
+    if not cfg.get("plc_ip") or not cfg.get("tags"):
+        subprocess.run([
+            sys.executable,
+            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
+        ])
     root = tk.Tk()
     app = RunnerApp(root)
     root.mainloop()

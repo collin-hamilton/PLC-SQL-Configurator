@@ -1,8 +1,6 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 from pycomm3 import LogixDriver
-import pyodbc
-import datetime
 import json
 import os
 
@@ -38,14 +36,6 @@ def save_config():
     except Exception:
         pass
 
-CONNECTION_STRING = (
-    "DRIVER={ODBC Driver 18 for SQL Server};"
-    "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
-    "DATABASE=MES_Master;"
-    "Trusted_Connection=yes;"
-    "Encrypt=no;"
-)
-
 
 def connect_and_browse():
     plc_ip = ip_entry.get().strip()
@@ -77,53 +67,6 @@ def connect_and_browse():
         messagebox.showerror("Connection error", str(e))
     finally:
         browse_btn.config(state="normal")
-
-
-def import_selected():
-    tags = selected_listbox.get(0, tk.END)
-    if not tags:
-        messagebox.showwarning("No selection", "Select at least one tag")
-        return
-
-    plc_ip = ip_entry.get().strip()
-
-    try:
-        with LogixDriver(plc_ip) as plc, pyodbc.connect(CONNECTION_STRING) as conn:
-            cur = conn.cursor()
-
-            for tag in tags:
-                res = plc.read(tag)
-                if res is not None and res.value is not None:
-                    timestamp = datetime.datetime.now()
-
-                    # Handle structured values like timers by logging each field
-                    if isinstance(res.value, dict):
-                        for field, val in res.value.items():
-                            cur.execute(
-                                """
-                                INSERT INTO PLCData (Timestamp, TagName, Value)
-                                VALUES (?, ?, ?)
-                                """,
-                                timestamp,
-                                f"{tag}.{field}",
-                                str(val),
-                            )
-                    else:
-                        cur.execute(
-                            """
-                            INSERT INTO PLCData (Timestamp, TagName, Value)
-                            VALUES (?, ?, ?)
-                            """,
-                            timestamp,
-                            tag,
-                            str(res.value),
-                        )
-
-            conn.commit()
-
-        messagebox.showinfo("Import Complete", "Selected tags imported to SQL")
-    except Exception as e:
-        messagebox.showerror("Import error", str(e))
 
 
 root = tk.Tk()
@@ -282,13 +225,12 @@ selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand
 selected_listbox.pack(side="left", fill="both", expand=True)
 sel_scroll.config(command=selected_listbox.yview)
 
-save_btn = ttk.Button(root, text="Save Config", command=save_config)
-save_btn.pack(pady=(0, 5))
+def apply_and_close():
+    save_config()
+    root.destroy()
 
-
-
-import_btn = ttk.Button(root, text="Import Selected Tags", command=import_selected)
-import_btn.pack(pady=(0, 10))
+apply_btn = ttk.Button(root, text="Apply and Close", command=apply_and_close)
+apply_btn.pack(pady=(0, 10))
 
 load_config()
 
