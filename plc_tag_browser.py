@@ -56,15 +56,29 @@ def import_selected():
                 res = plc.read(tag)
                 if res is not None and res.value is not None:
                     timestamp = datetime.datetime.now()
-                    cur.execute(
-                        """
-                        INSERT INTO PLCData (Timestamp, TagName, Value)
-                        VALUES (?, ?, ?)
-                        """,
-                        timestamp,
-                        tag,
-                        str(res.value),
-                    )
+
+                    # Handle structured values like timers by logging each field
+                    if isinstance(res.value, dict):
+                        for field, val in res.value.items():
+                            cur.execute(
+                                """
+                                INSERT INTO PLCData (Timestamp, TagName, Value)
+                                VALUES (?, ?, ?)
+                                """,
+                                timestamp,
+                                f"{tag}.{field}",
+                                str(val),
+                            )
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO PLCData (Timestamp, TagName, Value)
+                            VALUES (?, ?, ?)
+                            """,
+                            timestamp,
+                            tag,
+                            str(res.value),
+                        )
 
             conn.commit()
 
