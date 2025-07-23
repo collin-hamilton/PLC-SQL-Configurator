@@ -3,11 +3,40 @@ from tkinter import messagebox, ttk
 from pycomm3 import LogixDriver
 import pyodbc
 import datetime
+import json
+import os
 
 # store tag definitions from the PLC after browsing
 TAG_DEFS = {}
 # remember original ordering so we can restore position when tags are removed
 TAG_ORDER = {}
+
+CONFIG_FILE = "config.json"
+
+
+def load_config():
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f:
+                cfg = json.load(f)
+            ip = cfg.get("plc_ip", "")
+            ip_entry.insert(0, ip)
+            for tag in cfg.get("tags", []):
+                selected_listbox.insert(tk.END, tag)
+        except Exception:
+            pass
+
+
+def save_config():
+    cfg = {
+        "plc_ip": ip_entry.get().strip(),
+        "tags": list(selected_listbox.get(0, tk.END)),
+    }
+    try:
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(cfg, f)
+    except Exception:
+        pass
 
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
@@ -99,6 +128,7 @@ def import_selected():
 
 root = tk.Tk()
 root.title("PLC Tag Import Utility")
+root.protocol("WM_DELETE_WINDOW", lambda: (save_config(), root.destroy()))
 
 ip_frame = ttk.Frame(root)
 ip_frame.pack(padx=10, pady=5, fill="x")
@@ -252,9 +282,14 @@ selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand
 selected_listbox.pack(side="left", fill="both", expand=True)
 sel_scroll.config(command=selected_listbox.yview)
 
+save_btn = ttk.Button(root, text="Save Config", command=save_config)
+save_btn.pack(pady=(0, 5))
+
 
 
 import_btn = ttk.Button(root, text="Import Selected Tags", command=import_selected)
 import_btn.pack(pady=(0, 10))
+
+load_config()
 
 root.mainloop()
