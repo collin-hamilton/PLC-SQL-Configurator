@@ -6,6 +6,8 @@ import datetime
 
 # store tag definitions from the PLC after browsing
 TAG_DEFS = {}
+# remember original ordering so we can restore position when tags are removed
+TAG_ORDER = {}
 
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
@@ -25,7 +27,7 @@ def connect_and_browse():
     browse_btn.config(state="disabled")
     root.update()
 
-    global TAG_DEFS
+    global TAG_DEFS, TAG_ORDER
 
     try:
         with LogixDriver(plc_ip) as plc:
@@ -33,6 +35,7 @@ def connect_and_browse():
 
         TAG_DEFS = {t['tag_name']: t for t in tags}
         tag_names = list(TAG_DEFS.keys())
+        TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
 
         available_listbox.delete(0, tk.END)
         selected_listbox.delete(0, tk.END)
@@ -198,6 +201,23 @@ def _select_fields_dialog(tag, fields):
     return result
 
 
+def _reinsert_available(tag):
+    """Insert tag back into available_listbox at its original position."""
+    try:
+        target_idx = TAG_ORDER[tag]
+    except KeyError:
+        available_listbox.insert(tk.END, tag)
+        return
+
+    items = available_listbox.get(0, tk.END)
+    insert_pos = len(items)
+    for i, it in enumerate(items):
+        if TAG_ORDER.get(it, float('inf')) > target_idx:
+            insert_pos = i
+            break
+    available_listbox.insert(insert_pos, tag)
+
+
 def remove_selected():
     indices = selected_listbox.curselection()
     for idx in reversed(indices):
@@ -210,7 +230,7 @@ def remove_selected():
             item == base or item.startswith(f"{base}.") for item in remaining
         )
         if not still_selected and base not in available_listbox.get(0, tk.END):
-            available_listbox.insert(tk.END, base)
+            _reinsert_available(base)
 
 
 add_btn = ttk.Button(mid_frame, text="->", command=add_selected)
