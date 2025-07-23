@@ -4,16 +4,18 @@ import datetime
 import time
 
 #PLC config
-PLC_IP = '160.100.100.100/0' 
-TAGS = ['Pressed_499.ACC','BSM_Run_Min.ACC','Pressed_489.ACC','KCB_Run_Min.ACC','KEB_Presses.ACC','KEB_Run_Min.ACC']
-MACHINE_ID = 1
+PLC_IP = '10.1.5.252/0' 
+TAGS = ['KCB_Run_Min.ACC', 'Pressed_489.ACC', #cell 1 automation
+		'KEB_Presses.ACC', 'KEB_Complete.ACC', 'KEB_Run_Min.ACC', 'KEB_UR5_Running', 'KEB_UR10_Running', 'KEB_UR10_Waiting', 'KEB_Running', #cell 3 automation
+		'Assembled_499.ACC', 'Pressed_499.ACC','Completed_499_1.ACC', 'Robots499_Running', 'CCB_Estop_Min.ACC', 'CCB_Estop_Count.ACC', 'BSM_Run_Min.ACC' #cell 4 automation
+		]
 DELAY_SECONDS = 1
 
 #SQL config using windows auth
 conn = pyodbc.connect(
 'DRIVER={ODBC Driver 18 for SQL Server};'
 'SERVER=USMMFVDI00005\\MES_SERVER_2025;' 
-'DATABASE=PLCDataDB;'
+'DATABASE=MES_Master;'
 'Trusted_Connection=yes;'
 'Encrypt=no;'
 )
@@ -32,9 +34,9 @@ try:
 						timestamp = datetime.datetime.now()
 						
 						cursor.execute("""
-							INSERT INTO Tag_Values (Timestamp, TagName, Value, MachineID)
-							VALUES (?, ?, ?, ?)
-						""", timestamp, tag, value, MACHINE_ID)
+							INSERT INTO PLCData (Timestamp, TagName, Value)
+							VALUES (?, ?, ?)
+						""", timestamp, tag, value)
 	
 						print(f"{timestamp} | {tag}: {value}")
 					else:
