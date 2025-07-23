@@ -108,6 +108,25 @@ avail_scroll.config(command=available_listbox.yview)
 mid_frame = ttk.Frame(list_frame)
 mid_frame.pack(side="left", padx=5)
 
+
+def add_selected():
+    indices = available_listbox.curselection()
+    for idx in reversed(indices):
+        tag = available_listbox.get(idx)
+        available_listbox.delete(idx)
+        if tag not in selected_listbox.get(0, tk.END):
+            selected_listbox.insert(tk.END, tag)
+
+
+def remove_selected():
+    indices = selected_listbox.curselection()
+    for idx in reversed(indices):
+        tag = selected_listbox.get(idx)
+        selected_listbox.delete(idx)
+        if tag not in available_listbox.get(0, tk.END):
+            available_listbox.insert(tk.END, tag)
+
+
 add_btn = ttk.Button(mid_frame, text="->", command=add_selected)
 add_btn.pack(pady=2)
 
@@ -127,22 +146,6 @@ selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand
 selected_listbox.pack(side="left", fill="both", expand=True)
 sel_scroll.config(command=selected_listbox.yview)
 
-def add_selected():
-    indices = available_listbox.curselection()
-    for idx in reversed(indices):
-        tag = available_listbox.get(idx)
-        available_listbox.delete(idx)
-        if tag not in selected_listbox.get(0, tk.END):
-            selected_listbox.insert(tk.END, tag)
-
-
-def remove_selected():
-    indices = selected_listbox.curselection()
-    for idx in reversed(indices):
-        tag = selected_listbox.get(idx)
-        selected_listbox.delete(idx)
-        if tag not in available_listbox.get(0, tk.END):
-            available_listbox.insert(tk.END, tag)
 
 
 import_btn = ttk.Button(root, text="Import Selected Tags", command=import_selected)
