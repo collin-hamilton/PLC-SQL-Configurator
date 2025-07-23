@@ -1,21 +1,40 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 from pycomm3 import LogixDriver
-import pyodbc
-import datetime
+import json
+import os
 
 # store tag definitions from the PLC after browsing
 TAG_DEFS = {}
 # remember original ordering so we can restore position when tags are removed
 TAG_ORDER = {}
 
-CONNECTION_STRING = (
-    "DRIVER={ODBC Driver 18 for SQL Server};"
-    "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
-    "DATABASE=MES_Master;"
-    "Trusted_Connection=yes;"
-    "Encrypt=no;"
-)
+CONFIG_FILE = "config.json"
+
+
+def load_config():
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f:
+                cfg = json.load(f)
+            ip = cfg.get("plc_ip", "")
+            ip_entry.insert(0, ip)
+            for tag in cfg.get("tags", []):
+                selected_listbox.insert(tk.END, tag)
+        except Exception:
+            pass
+
+
+def save_config():
+    cfg = {
+        "plc_ip": ip_entry.get().strip(),
+        "tags": list(selected_listbox.get(0, tk.END)),
+    }
+    try:
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(cfg, f)
+    except Exception:
+        pass
 
 
 def connect_and_browse():
@@ -50,55 +69,9 @@ def connect_and_browse():
         browse_btn.config(state="normal")
 
 
-def import_selected():
-    tags = selected_listbox.get(0, tk.END)
-    if not tags:
-        messagebox.showwarning("No selection", "Select at least one tag")
-        return
-
-    plc_ip = ip_entry.get().strip()
-
-    try:
-        with LogixDriver(plc_ip) as plc, pyodbc.connect(CONNECTION_STRING) as conn:
-            cur = conn.cursor()
-
-            for tag in tags:
-                res = plc.read(tag)
-                if res is not None and res.value is not None:
-                    timestamp = datetime.datetime.now()
-
-                    # Handle structured values like timers by logging each field
-                    if isinstance(res.value, dict):
-                        for field, val in res.value.items():
-                            cur.execute(
-                                """
-                                INSERT INTO PLCData (Timestamp, TagName, Value)
-                                VALUES (?, ?, ?)
-                                """,
-                                timestamp,
-                                f"{tag}.{field}",
-                                str(val),
-                            )
-                    else:
-                        cur.execute(
-                            """
-                            INSERT INTO PLCData (Timestamp, TagName, Value)
-                            VALUES (?, ?, ?)
-                            """,
-                            timestamp,
-                            tag,
-                            str(res.value),
-                        )
-
-            conn.commit()
-
-        messagebox.showinfo("Import Complete", "Selected tags imported to SQL")
-    except Exception as e:
-        messagebox.showerror("Import error", str(e))
-
-
 root = tk.Tk()
 root.title("PLC Tag Import Utility")
+root.protocol("WM_DELETE_WINDOW", lambda: (save_config(), root.destroy()))
 
 ip_frame = ttk.Frame(root)
 ip_frame.pack(padx=10, pady=5, fill="x")
@@ -252,9 +225,13 @@ selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand
 selected_listbox.pack(side="left", fill="both", expand=True)
 sel_scroll.config(command=selected_listbox.yview)
 
+def apply_and_close():
+    save_config()
+    root.destroy()
 
+apply_btn = ttk.Button(root, text="Apply and Close", command=apply_and_close)
+apply_btn.pack(pady=(0, 10))
 
-import_btn = ttk.Button(root, text="Import Selected Tags", command=import_selected)
-import_btn.pack(pady=(0, 10))
+load_config()
 
 root.mainloop()
