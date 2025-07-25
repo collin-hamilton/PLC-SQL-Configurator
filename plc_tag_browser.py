@@ -11,6 +11,13 @@ TAG_ORDER = {}
 
 CONFIG_FILE = "config.json"
 
+# gui elements are created when run_plc_tag_browser is called
+root = None
+ip_entry = None
+available_listbox = None
+selected_listbox = None
+browse_btn = None
+
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
@@ -79,41 +86,45 @@ def connect_and_browse():
         browse_btn.config(state="normal")
 
 
-root = tk.Tk()
-root.title("PLC Tag Import Utility")
-root.protocol("WM_DELETE_WINDOW", lambda: (save_config(), root.destroy()))
+def run_plc_tag_browser(master=None):
+    """Launch the tag browser UI. If *master* is provided, a Toplevel window is used."""
+    global root, ip_entry, available_listbox, selected_listbox, browse_btn
 
-ip_frame = ttk.Frame(root)
-ip_frame.pack(padx=10, pady=5, fill="x")
+    root = tk.Toplevel(master) if master else tk.Tk()
+    root.title("PLC Tag Import Utility")
+    root.protocol("WM_DELETE_WINDOW", lambda: (save_config(), root.destroy()))
 
-ip_label = ttk.Label(ip_frame, text="PLC IP:")
-ip_label.pack(side="left")
+    ip_frame = ttk.Frame(root)
+    ip_frame.pack(padx=10, pady=5, fill="x")
 
-ip_entry = ttk.Entry(ip_frame)
-ip_entry.pack(side="left", fill="x", expand=True, padx=5)
+    ip_label = ttk.Label(ip_frame, text="PLC IP:")
+    ip_label.pack(side="left")
 
-browse_btn = ttk.Button(ip_frame, text="Connect & Browse", command=connect_and_browse)
-browse_btn.pack(side="left")
+    ip_entry = ttk.Entry(ip_frame)
+    ip_entry.pack(side="left", fill="x", expand=True, padx=5)
 
-list_frame = ttk.Frame(root)
-list_frame.pack(padx=10, pady=5, fill="both", expand=True)
+    browse_btn = ttk.Button(ip_frame, text="Connect & Browse", command=connect_and_browse)
+    browse_btn.pack(side="left")
 
-# Available tags
-left_frame = ttk.Frame(list_frame)
-left_frame.pack(side="left", fill="both", expand=True)
+    list_frame = ttk.Frame(root)
+    list_frame.pack(padx=10, pady=5, fill="both", expand=True)
 
-ttk.Label(left_frame, text="Available Tags").pack()
+    # Available tags
+    left_frame = ttk.Frame(list_frame)
+    left_frame.pack(side="left", fill="both", expand=True)
 
-avail_scroll = ttk.Scrollbar(left_frame, orient="vertical")
-avail_scroll.pack(side="right", fill="y")
+    ttk.Label(left_frame, text="Available Tags").pack()
 
-available_listbox = tk.Listbox(left_frame, selectmode="extended", yscrollcommand=avail_scroll.set)
-available_listbox.pack(side="left", fill="both", expand=True)
-avail_scroll.config(command=available_listbox.yview)
+    avail_scroll = ttk.Scrollbar(left_frame, orient="vertical")
+    avail_scroll.pack(side="right", fill="y")
 
-# Buttons to move items
-mid_frame = ttk.Frame(list_frame)
-mid_frame.pack(side="left", padx=5)
+    available_listbox = tk.Listbox(left_frame, selectmode="extended", yscrollcommand=avail_scroll.set)
+    available_listbox.pack(side="left", fill="both", expand=True)
+    avail_scroll.config(command=available_listbox.yview)
+
+    # Buttons to move items
+    mid_frame = ttk.Frame(list_frame)
+    mid_frame.pack(side="left", padx=5)
 
 
 def add_selected():
@@ -216,32 +227,40 @@ def remove_selected():
             _reinsert_available(base)
 
 
-add_btn = ttk.Button(mid_frame, text="->", command=add_selected)
-add_btn.pack(pady=2)
+    add_btn = ttk.Button(mid_frame, text="->", command=add_selected)
+    add_btn.pack(pady=2)
 
-remove_btn = ttk.Button(mid_frame, text="<-", command=remove_selected)
-remove_btn.pack(pady=2)
+    remove_btn = ttk.Button(mid_frame, text="<-", command=remove_selected)
+    remove_btn.pack(pady=2)
 
-# Selected tags
-right_frame = ttk.Frame(list_frame)
-right_frame.pack(side="left", fill="both", expand=True)
+    # Selected tags
+    right_frame = ttk.Frame(list_frame)
+    right_frame.pack(side="left", fill="both", expand=True)
 
-ttk.Label(right_frame, text="Selected Tags").pack()
+    ttk.Label(right_frame, text="Selected Tags").pack()
 
-sel_scroll = ttk.Scrollbar(right_frame, orient="vertical")
-sel_scroll.pack(side="right", fill="y")
+    sel_scroll = ttk.Scrollbar(right_frame, orient="vertical")
+    sel_scroll.pack(side="right", fill="y")
 
-selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand=sel_scroll.set)
-selected_listbox.pack(side="left", fill="both", expand=True)
-sel_scroll.config(command=selected_listbox.yview)
+    selected_listbox = tk.Listbox(right_frame, selectmode="extended", yscrollcommand=sel_scroll.set)
+    selected_listbox.pack(side="left", fill="both", expand=True)
+    sel_scroll.config(command=selected_listbox.yview)
 
-def apply_and_close():
-    save_config()
-    root.destroy()
+    def apply_and_close():
+        save_config()
+        root.destroy()
 
-apply_btn = ttk.Button(root, text="Apply and Close", command=apply_and_close)
-apply_btn.pack(pady=(0, 10))
+    apply_btn = ttk.Button(root, text="Apply and Close", command=apply_and_close)
+    apply_btn.pack(pady=(0, 10))
 
-load_config()
+    load_config()
 
-root.mainloop()
+    if master is None:
+        root.mainloop()
+    else:
+        root.grab_set()
+        master.wait_window(root)
+
+
+if __name__ == "__main__":
+    run_plc_tag_browser()

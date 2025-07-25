@@ -1,0 +1,3 @@
+pycomm3
+pyodbc
+ping3

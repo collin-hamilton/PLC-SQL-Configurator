@@ -8,6 +8,9 @@ import threading
 import time
 from datetime import datetime
 
+from ping3 import ping as ping_host
+import plc_tag_browser
+
 # hide console window on Windows to avoid stray cmd window
 if os.name == "nt":
     try:
@@ -38,11 +41,13 @@ def load_config():
 
 
 def ping(ip):
+    """Check connectivity to *ip* without spawning a console window."""
     if not ip:
         return False
-    cmd = ["ping", "-c", "1", ip] if os.name != "nt" else ["ping", "-n", "1", ip]
-    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return result.returncode == 0
+    try:
+        return ping_host(ip, timeout=1) is not None
+    except Exception:
+        return False
 
 
 class RunnerApp:
@@ -115,10 +120,7 @@ class RunnerApp:
         self.stop()
         # hide main window while configuration utility is open
         self.master.withdraw()
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
+        plc_tag_browser.run_plc_tag_browser(self.master)
         self.master.deiconify()
         self.cfg = load_config()
         self.update_status()
@@ -174,10 +176,7 @@ if __name__ == "__main__":
 
     cfg = load_config()
     if not cfg.get("plc_ip") or not cfg.get("tags"):
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
+        plc_tag_browser.run_plc_tag_browser()
     root = tk.Tk()
     app = RunnerApp(root)
     root.mainloop()
