@@ -56,11 +56,21 @@ def connect_and_browse():
         tag_names = list(TAG_DEFS.keys())
         TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
 
+        previous_selection = list(selected_listbox.get(0, tk.END))
         available_listbox.delete(0, tk.END)
         selected_listbox.delete(0, tk.END)
 
+        bases_selected = {
+            sel.split('.')[0] for sel in previous_selection if sel.split('.')[0] in tag_names
+        }
+
         for name in tag_names:
-            available_listbox.insert(tk.END, name)
+            if name not in bases_selected:
+                available_listbox.insert(tk.END, name)
+
+        for tag in previous_selection:
+            if tag.split('.')[0] in tag_names:
+                selected_listbox.insert(tk.END, tag)
 
         messagebox.showinfo("Success", f"Fetched {len(tag_names)} tags")
     except Exception as e:
