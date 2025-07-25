@@ -1,3 +1,3 @@
 # MES-Dashboard
 
-Run `web_runner.py` to start the web-based interface. Open http://localhost:5000 in your browser. The old `runner.py` Tkinter interface is still available but the web UI is recommended for stability.
+Run `qt_runner.py` to start the Qt-based desktop interface. The older Tkinter version in `runner.py` remains available, but the Qt GUI is recommended for better stability.
