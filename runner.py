@@ -113,13 +113,8 @@ class RunnerApp:
 
     def reconfigure(self):
         self.stop()
-        # hide main window while configuration utility is open
-        self.master.withdraw()
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
-        self.master.deiconify()
+        import plc_tag_browser
+        plc_tag_browser.run(self.master)
         self.cfg = load_config()
         self.update_status()
         self.log_msg("Configuration reloaded")
@@ -172,12 +167,10 @@ if __name__ == "__main__":
             subprocess.Popen([pythonw, os.path.abspath(__file__)])
             sys.exit()
 
+    import plc_tag_browser
     cfg = load_config()
     if not cfg.get("plc_ip") or not cfg.get("tags"):
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
+        plc_tag_browser.run()
     root = tk.Tk()
     app = RunnerApp(root)
     root.mainloop()
