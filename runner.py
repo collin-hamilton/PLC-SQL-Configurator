@@ -8,6 +8,15 @@ import threading
 import time
 from datetime import datetime
 
+# hide console window on Windows to avoid stray cmd window
+if os.name == "nt":
+    try:
+        import ctypes
+
+        ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
+    except Exception:
+        pass
+
 from pycomm3 import LogixDriver
 import pyodbc
 
@@ -104,7 +113,13 @@ class RunnerApp:
 
     def reconfigure(self):
         self.stop()
-        subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "plc_tag_browser.py")])
+        # hide main window while configuration utility is open
+        self.master.withdraw()
+        subprocess.run([
+            sys.executable,
+            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
+        ])
+        self.master.deiconify()
         self.cfg = load_config()
         self.update_status()
         self.log_msg("Configuration reloaded")
@@ -117,7 +132,12 @@ class RunnerApp:
                 with LogixDriver(ip) as plc, pyodbc.connect(CONNECTION_STRING) as conn:
                     cur = conn.cursor()
                     for tag in tags:
-                        res = plc.read(tag)
+                        try:
+                            res = plc.read(tag)
+                        except Exception as e:
+                            self.log_msg(f"Failed reading {tag}: {e}")
+                            continue
+
                         if res is not None and res.value is not None:
                             ts = datetime.now()
                             if isinstance(res.value, dict):
@@ -128,6 +148,7 @@ class RunnerApp:
                                         f"{tag}.{field}",
                                         str(val),
                                     )
+                                    self.log_msg(f"Wrote {tag}.{field} = {val}")
                             else:
                                 cur.execute(
                                     "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
@@ -135,6 +156,7 @@ class RunnerApp:
                                     tag,
                                     str(res.value),
                                 )
+                                self.log_msg(f"Wrote {tag} = {res.value}")
                     conn.commit()
                 self.log_msg("Read and stored tags")
             except Exception as e:
@@ -143,6 +165,13 @@ class RunnerApp:
 
 
 if __name__ == "__main__":
+    # Relaunch using pythonw on Windows to avoid a console window
+    if os.name == "nt" and not sys.executable.lower().endswith("pythonw.exe"):
+        pythonw = sys.executable.replace("python.exe", "pythonw.exe")
+        if os.path.exists(pythonw):
+            subprocess.Popen([pythonw, os.path.abspath(__file__)])
+            sys.exit()
+
     cfg = load_config()
     if not cfg.get("plc_ip") or not cfg.get("tags"):
         subprocess.run([
