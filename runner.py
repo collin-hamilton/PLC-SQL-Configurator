@@ -1,5 +1,21 @@
-import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox
+"""PLC runner application implemented using PySide6."""
+
+from PySide6 import QtCore, QtGui
+from PySide6.QtWidgets import (
+    QApplication,
+    QWidget,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTextEdit,
+    QListWidget,
+    QHBoxLayout,
+    QVBoxLayout,
+    QMessageBox,
+    QDialog,
+    QCheckBox,
+    QDialogButtonBox,
+)
 import json
 import os
 import subprocess
@@ -21,6 +37,8 @@ from pycomm3 import LogixDriver
 import pyodbc
 
 CONFIG_FILE = "config.json"
+TAG_DEFS = {}
+TAG_ORDER = {}
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
@@ -37,92 +55,261 @@ def load_config():
     return {"plc_ip": "", "tags": []}
 
 
+def save_config(cfg: dict) -> None:
+    try:
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(cfg, f)
+    except Exception:
+        pass
+
+
 def ping(ip):
     if not ip:
         return False
     cmd = ["ping", "-c", "1", ip] if os.name != "nt" else ["ping", "-n", "1", ip]
-    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kwargs = {}
+    if os.name == "nt":
+        # prevent a console window from flashing for each ping
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
     return result.returncode == 0
 
 
-class RunnerApp:
-    def __init__(self, master):
-        self.master = master
-        self.master.title("PLC Runner")
+class FieldDialog(QDialog):
+    """Dialog for selecting fields of a structured tag."""
+
+    def __init__(self, parent: QWidget, tag: str, fields: list[str]):
+        super().__init__(parent)
+        self.setWindowTitle(f"Select fields for {tag}")
+        self._checks: list[QCheckBox] = []
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Select fields to import from {tag}:"))
+        for field in fields:
+            cb = QCheckBox(field)
+            layout.addWidget(cb)
+            self._checks.append(cb)
+        layout.addWidget(QLabel("Leave all unchecked to import the entire tag"))
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected(self) -> list[str]:
+        return [c.text() for c in self._checks if c.isChecked()]
+
+
+class MainWindow(QWidget):
+    log_signal = QtCore.Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("PLC Dashboard")
 
         self.cfg = load_config()
         self.running = False
-        self.thread = None
-        self.log_lines = []
+        self.thread: threading.Thread | None = None
+        self.log_lines: list[str] = []
+        self.log_signal.connect(self._append_log)
 
-        btn_frame = ttk.Frame(master)
-        btn_frame.pack(padx=10, pady=5, fill="x")
+        layout = QVBoxLayout(self)
 
-        self.run_btn = ttk.Button(btn_frame, text="Run", command=self.start)
-        self.run_btn.pack(side="left")
+        # ----- configuration widgets -----
+        ip_row = QHBoxLayout()
+        self.ip_edit = QLineEdit()
+        self.browse_btn = QPushButton("Browse")
+        self.browse_btn.clicked.connect(self.connect_and_browse)
+        ip_row.addWidget(QLabel("PLC IP:"))
+        ip_row.addWidget(self.ip_edit)
+        ip_row.addWidget(self.browse_btn)
+        layout.addLayout(ip_row)
 
-        self.stop_btn = ttk.Button(btn_frame, text="Stop", command=self.stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=5)
+        self.available_list = QListWidget()
+        self.selected_list = QListWidget()
+        self.add_btn = QPushButton("->")
+        self.add_btn.clicked.connect(self.add_selected)
+        self.remove_btn = QPushButton("<-")
+        self.remove_btn.clicked.connect(self.remove_selected)
+        mid_col = QVBoxLayout()
+        mid_col.addWidget(self.add_btn)
+        mid_col.addWidget(self.remove_btn)
+        lists_row = QHBoxLayout()
+        lists_row.addWidget(self.available_list)
+        lists_row.addLayout(mid_col)
+        lists_row.addWidget(self.selected_list)
+        layout.addLayout(lists_row)
 
-        self.cfg_btn = ttk.Button(btn_frame, text="Reconfigure", command=self.reconfigure)
-        self.cfg_btn.pack(side="left")
+        # ----- run control widgets -----
+        btn_row = QHBoxLayout()
+        self.run_btn = QPushButton("Run")
+        self.run_btn.clicked.connect(self.start)
+        btn_row.addWidget(self.run_btn)
 
-        self.log = scrolledtext.ScrolledText(master, height=15, state="disabled")
-        self.log.pack(padx=10, pady=5, fill="both", expand=True)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self.stop)
+        btn_row.addWidget(self.stop_btn)
+        layout.addLayout(btn_row)
 
-        self.status = ttk.Label(master, anchor="w")
-        self.status.pack(fill="x")
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        layout.addWidget(self.log)
+
+        self.status = QLabel()
+        layout.addWidget(self.status)
+
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.update_status)
+        self.timer.start(5000)
         self.update_status()
 
-    def log_msg(self, msg):
+        self.load_from_cfg()
+
+    def _append_log(self, msg: str) -> None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"{timestamp} - {msg}"
         self.log_lines.append(entry)
         if len(self.log_lines) > 500:
             self.log_lines = self.log_lines[-500:]
-        self.log.config(state="normal")
-        self.log.delete(1.0, tk.END)
-        self.log.insert(tk.END, "\n".join(self.log_lines) + "\n")
-        self.log.config(state="disabled")
-        self.log.see(tk.END)
+        self.log.setPlainText("\n".join(self.log_lines) + "\n")
+        cursor = self.log.textCursor()
+        cursor.movePosition(QtGui.QTextCursor.End)
+        self.log.setTextCursor(cursor)
+
+    def log_msg(self, msg: str) -> None:
+        self.log_signal.emit(msg)
+
+    # ----- configuration helpers -----
+    def load_from_cfg(self) -> None:
+        self.ip_edit.setText(self.cfg.get("plc_ip", ""))
+        for tag in self.cfg.get("tags", []):
+            self.selected_list.addItem(tag)
+
+    def save_to_cfg(self) -> None:
+        self.cfg = {
+            "plc_ip": self.ip_edit.text().strip(),
+            "tags": [
+                self.selected_list.item(i).text() for i in range(self.selected_list.count())
+            ],
+        }
+        save_config(self.cfg)
 
     def update_status(self):
         ip = self.cfg.get("plc_ip", "")
         status = "Connected" if ping(ip) else "Disconnected"
-        self.status.config(text=f"PLC IP: {ip}   Status: {status}")
-        self.master.after(5000, self.update_status)
+        self.status.setText(f"PLC IP: {ip}   Status: {status}")
+
+    def connect_and_browse(self) -> None:
+        plc_ip = self.ip_edit.text().strip()
+        if not plc_ip:
+            QMessageBox.critical(self, "Error", "Please enter PLC IP")
+            return
+
+        self.browse_btn.setEnabled(False)
+        QApplication.processEvents()
+
+        global TAG_DEFS, TAG_ORDER
+        try:
+            with LogixDriver(plc_ip) as plc:
+                tags = plc.get_tag_list("*")
+            TAG_DEFS = {t["tag_name"]: t for t in tags}
+            tag_names = list(TAG_DEFS.keys())
+            TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
+
+            previous = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
+            self.available_list.clear()
+            self.selected_list.clear()
+
+            bases_selected = {p.split(".")[0] for p in previous if p.split(".")[0] in tag_names}
+            for name in tag_names:
+                if name not in bases_selected:
+                    self.available_list.addItem(name)
+            for tag in previous:
+                if tag.split(".")[0] in tag_names:
+                    self.selected_list.addItem(tag)
+            QMessageBox.information(self, "Success", f"Fetched {len(tag_names)} tags")
+        except Exception as e:
+            QMessageBox.critical(self, "Connection error", str(e))
+        finally:
+            self.browse_btn.setEnabled(True)
+
+    def add_selected(self) -> None:
+        indices = self.available_list.selectedIndexes()
+        if not indices:
+            return
+        plc_ip = self.ip_edit.text().strip()
+        try:
+            with LogixDriver(plc_ip) as plc:
+                for idx in reversed(indices):
+                    item = self.available_list.takeItem(idx.row())
+                    tag = item.text()
+                    fields = None
+                    try:
+                        res = plc.read(tag)
+                        if res is not None and isinstance(res.value, dict):
+                            fields = list(res.value.keys())
+                    except Exception:
+                        fields = None
+                    if fields:
+                        dlg = FieldDialog(self, tag, fields)
+                        if dlg.exec() == QDialog.Accepted:
+                            chosen = dlg.selected()
+                            if chosen:
+                                for field in chosen:
+                                    entry = f"{tag}.{field}"
+                                    if not self._in_selected(entry):
+                                        self.selected_list.addItem(entry)
+                                continue
+                    if not self._in_selected(tag):
+                        self.selected_list.addItem(tag)
+        except Exception as e:
+            QMessageBox.critical(self, "Read error", str(e))
+
+    def remove_selected(self) -> None:
+        indices = self.selected_list.selectedIndexes()
+        for idx in reversed(indices):
+            entry = self.selected_list.takeItem(idx.row()).text()
+            base = entry.split(".")[0]
+            remaining = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
+            if not any(item == base or item.startswith(f"{base}.") for item in remaining):
+                self._reinsert_available(base)
+
+    def _in_selected(self, tag: str) -> bool:
+        return any(self.selected_list.item(i).text() == tag for i in range(self.selected_list.count()))
+
+    def _reinsert_available(self, tag: str) -> None:
+        try:
+            target_idx = TAG_ORDER[tag]
+        except KeyError:
+            self.available_list.addItem(tag)
+            return
+        items = [self.available_list.item(i).text() for i in range(self.available_list.count())]
+        insert_pos = len(items)
+        for i, it in enumerate(items):
+            if TAG_ORDER.get(it, float("inf")) > target_idx:
+                insert_pos = i
+                break
+        self.available_list.insertItem(insert_pos, tag)
 
     def start(self):
         if self.running:
             return
+        self.save_to_cfg()
         if not self.cfg.get("tags"):
-            messagebox.showwarning("No tags", "Configure tags first")
+            QMessageBox.warning(self, "No tags", "Configure tags first")
             return
         self.running = True
-        self.run_btn.config(state="disabled")
-        self.stop_btn.config(state="normal")
+        self.run_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
         self.log_msg("Started")
 
     def stop(self):
         self.running = False
-        self.run_btn.config(state="normal")
-        self.stop_btn.config(state="disabled")
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
         self.log_msg("Stopped")
-
-    def reconfigure(self):
-        self.stop()
-        # hide main window while configuration utility is open
-        self.master.withdraw()
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
-        self.master.deiconify()
-        self.cfg = load_config()
-        self.update_status()
-        self.log_msg("Configuration reloaded")
 
     def loop(self):
         while self.running:
@@ -163,6 +350,13 @@ class RunnerApp:
                 self.log_msg(f"Error: {e}")
             time.sleep(1)
 
+    def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover - GUI
+        self.running = False
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+        self.save_to_cfg()
+        super().closeEvent(event)
+
 
 if __name__ == "__main__":
     # Relaunch using pythonw on Windows to avoid a console window
@@ -172,12 +366,7 @@ if __name__ == "__main__":
             subprocess.Popen([pythonw, os.path.abspath(__file__)])
             sys.exit()
 
-    cfg = load_config()
-    if not cfg.get("plc_ip") or not cfg.get("tags"):
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
-    root = tk.Tk()
-    app = RunnerApp(root)
-    root.mainloop()
+    qt_app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    qt_app.exec()
