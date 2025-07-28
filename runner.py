@@ -49,6 +49,7 @@ class RunnerApp:
     def __init__(self, master):
         self.master = master
         self.master.title("PLC Runner")
+        self.master.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.cfg = load_config()
         self.running = False
@@ -73,6 +74,10 @@ class RunnerApp:
         self.status = ttk.Label(master, anchor="w")
         self.status.pack(fill="x")
         self.update_status()
+
+    def on_close(self):
+        self.stop()
+        self.master.destroy()
 
     def log_msg(self, msg):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -107,22 +112,31 @@ class RunnerApp:
 
     def stop(self):
         self.running = False
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=1)
         self.run_btn.config(state="normal")
         self.stop_btn.config(state="disabled")
         self.log_msg("Stopped")
 
     def reconfigure(self):
         self.stop()
+
+        def _run_config():
+            subprocess.run([
+                sys.executable,
+                os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
+            ])
+            self.master.after(0, _finish)
+
+        def _finish():
+            self.master.deiconify()
+            self.cfg = load_config()
+            self.update_status()
+            self.log_msg("Configuration reloaded")
+
         # hide main window while configuration utility is open
         self.master.withdraw()
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
-        self.master.deiconify()
-        self.cfg = load_config()
-        self.update_status()
-        self.log_msg("Configuration reloaded")
+        threading.Thread(target=_run_config, daemon=True).start()
 
     def loop(self):
         while self.running:
