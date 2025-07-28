@@ -9,7 +9,7 @@ Run `backend.py` to start the PLC to SQL loop. The configuration is stored in
 
 ## Frontend
 
-The `CSharpFrontend` directory contains a simple Windows Forms project. It
-launches `backend.py`, displays log output, and provides access to the Python
-configuration wizard (`plc_tag_browser.py`) for selecting PLC tags. If launching
-the wizard fails, the configuration file will be opened directly.
+The `CSharpFrontend` directory contains a Windows Forms application. It
+launches `backend.py`, displays log output and connection status, and provides a
+built-in configuration wizard for selecting PLC tags. Configuration is saved to
+`config.json`.

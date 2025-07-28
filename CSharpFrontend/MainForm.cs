@@ -1,5 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Text.Json;
 using System.Windows.Forms;
 
 namespace MESDashboardFrontend
@@ -11,6 +15,8 @@ namespace MESDashboardFrontend
         public MainForm()
         {
             InitializeComponent();
+            statusTimer_Tick(this, EventArgs.Empty);
+            statusTimer.Start();
         }
 
         private void startButton_Click(object sender, EventArgs e)
@@ -47,25 +53,10 @@ namespace MESDashboardFrontend
 
         private void configButton_Click(object sender, EventArgs e)
         {
-            // Launch the original Python configuration wizard so users can
-            // browse PLC tags and update config.json. Fall back to opening the
-            // file directly if Python is unavailable.
-            try
+            using var cfg = new ConfigForm();
+            if (cfg.ShowDialog() == DialogResult.OK)
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "python",
-                    Arguments = "plc_tag_browser.py",
-                    UseShellExecute = false,
-                };
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit();
-            }
-            catch (Exception)
-            {
-                // If launching the wizard fails, open the config file for
-                // manual editing.
-                Process.Start("notepad", "config.json");
+                AppendLog("Configuration saved");
             }
         }
 
@@ -77,6 +68,42 @@ namespace MESDashboardFrontend
                 return;
             }
             logTextBox.AppendText(line + Environment.NewLine);
+        }
+
+        private void statusTimer_Tick(object? sender, EventArgs e)
+        {
+            UpdateStatus();
+        }
+
+        private void UpdateStatus()
+        {
+            try
+            {
+                if (File.Exists("config.json"))
+                {
+                    var cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText("config.json"));
+                    var ip = cfg?.PlcIp ?? string.Empty;
+                    if (!string.IsNullOrEmpty(ip))
+                    {
+                        using var ping = new Ping();
+                        var reply = ping.Send(ip, 500);
+                        var status = reply.Status == IPStatus.Success ? "Connected" : "Disconnected";
+                        statusLabel.Text = $"PLC IP: {ip}   Status: {status}";
+                    }
+                    else
+                    {
+                        statusLabel.Text = "PLC IP not configured";
+                    }
+                }
+                else
+                {
+                    statusLabel.Text = "Configuration missing";
+                }
+            }
+            catch
+            {
+                statusLabel.Text = "Status error";
+            }
         }
     }
 }

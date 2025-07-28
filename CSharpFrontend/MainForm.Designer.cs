@@ -7,6 +7,8 @@ namespace MESDashboardFrontend
         private System.Windows.Forms.Button stopButton;
         private System.Windows.Forms.Button configButton;
         private System.Windows.Forms.TextBox logTextBox;
+        private System.Windows.Forms.Label statusLabel;
+        private System.Windows.Forms.Timer statusTimer;
 
         protected override void Dispose(bool disposing)
         {
@@ -23,6 +25,8 @@ namespace MESDashboardFrontend
             this.stopButton = new System.Windows.Forms.Button();
             this.configButton = new System.Windows.Forms.Button();
             this.logTextBox = new System.Windows.Forms.TextBox();
+            this.statusLabel = new System.Windows.Forms.Label();
+            this.statusTimer = new System.Windows.Forms.Timer();
             this.SuspendLayout();
             // 
             // startButton
@@ -67,12 +71,27 @@ namespace MESDashboardFrontend
             this.logTextBox.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
             this.logTextBox.Size = new System.Drawing.Size(360, 207);
             this.logTextBox.TabIndex = 3;
-            // 
+
+            // statusLabel
+            //
+            this.statusLabel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
+            this.statusLabel.Location = new System.Drawing.Point(12, 251);
+            this.statusLabel.Name = "statusLabel";
+            this.statusLabel.Size = new System.Drawing.Size(360, 15);
+            this.statusLabel.TabIndex = 4;
+            this.statusLabel.Text = "Status";
+
+            // statusTimer
+            //
+            this.statusTimer.Interval = 5000;
+            this.statusTimer.Tick += new System.EventHandler(this.statusTimer_Tick);
+            //
             // MainForm
-            // 
+            //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(384, 261);
+            this.ClientSize = new System.Drawing.Size(384, 276);
+            this.Controls.Add(this.statusLabel);
             this.Controls.Add(this.logTextBox);
             this.Controls.Add(this.configButton);
             this.Controls.Add(this.stopButton);
