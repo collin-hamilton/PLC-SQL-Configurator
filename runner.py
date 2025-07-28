@@ -1,5 +1,16 @@
-import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox
+"""PLC runner application implemented using PySide6."""
+
+from PySide6 import QtCore, QtGui
+from PySide6.QtWidgets import (
+    QApplication,
+    QWidget,
+    QPushButton,
+    QLabel,
+    QTextEdit,
+    QHBoxLayout,
+    QVBoxLayout,
+    QMessageBox,
+)
 import json
 import os
 import subprocess
@@ -45,33 +56,43 @@ def ping(ip):
     return result.returncode == 0
 
 
-class RunnerApp:
-    def __init__(self, master):
-        self.master = master
-        self.master.title("PLC Runner")
+class RunnerApp(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("PLC Runner")
 
         self.cfg = load_config()
         self.running = False
-        self.thread = None
-        self.log_lines = []
+        self.thread: threading.Thread | None = None
+        self.log_lines: list[str] = []
 
-        btn_frame = ttk.Frame(master)
-        btn_frame.pack(padx=10, pady=5, fill="x")
+        layout = QVBoxLayout(self)
 
-        self.run_btn = ttk.Button(btn_frame, text="Run", command=self.start)
-        self.run_btn.pack(side="left")
+        btn_row = QHBoxLayout()
+        self.run_btn = QPushButton("Run")
+        self.run_btn.clicked.connect(self.start)
+        btn_row.addWidget(self.run_btn)
 
-        self.stop_btn = ttk.Button(btn_frame, text="Stop", command=self.stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=5)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self.stop)
+        btn_row.addWidget(self.stop_btn)
 
-        self.cfg_btn = ttk.Button(btn_frame, text="Reconfigure", command=self.reconfigure)
-        self.cfg_btn.pack(side="left")
+        self.cfg_btn = QPushButton("Reconfigure")
+        self.cfg_btn.clicked.connect(self.reconfigure)
+        btn_row.addWidget(self.cfg_btn)
+        layout.addLayout(btn_row)
 
-        self.log = scrolledtext.ScrolledText(master, height=15, state="disabled")
-        self.log.pack(padx=10, pady=5, fill="both", expand=True)
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        layout.addWidget(self.log)
 
-        self.status = ttk.Label(master, anchor="w")
-        self.status.pack(fill="x")
+        self.status = QLabel()
+        layout.addWidget(self.status)
+
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.update_status)
+        self.timer.start(5000)
         self.update_status()
 
     def log_msg(self, msg):
@@ -80,46 +101,44 @@ class RunnerApp:
         self.log_lines.append(entry)
         if len(self.log_lines) > 500:
             self.log_lines = self.log_lines[-500:]
-        self.log.config(state="normal")
-        self.log.delete(1.0, tk.END)
-        self.log.insert(tk.END, "\n".join(self.log_lines) + "\n")
-        self.log.config(state="disabled")
-        self.log.see(tk.END)
+        self.log.setPlainText("\n".join(self.log_lines) + "\n")
+        cursor = self.log.textCursor()
+        cursor.movePosition(QtGui.QTextCursor.End)
+        self.log.setTextCursor(cursor)
 
     def update_status(self):
         ip = self.cfg.get("plc_ip", "")
         status = "Connected" if ping(ip) else "Disconnected"
-        self.status.config(text=f"PLC IP: {ip}   Status: {status}")
-        self.master.after(5000, self.update_status)
+        self.status.setText(f"PLC IP: {ip}   Status: {status}")
 
     def start(self):
         if self.running:
             return
         if not self.cfg.get("tags"):
-            messagebox.showwarning("No tags", "Configure tags first")
+            QMessageBox.warning(self, "No tags", "Configure tags first")
             return
         self.running = True
-        self.run_btn.config(state="disabled")
-        self.stop_btn.config(state="normal")
+        self.run_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
         self.log_msg("Started")
 
     def stop(self):
         self.running = False
-        self.run_btn.config(state="normal")
-        self.stop_btn.config(state="disabled")
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
         self.log_msg("Stopped")
 
     def reconfigure(self):
         self.stop()
         # hide main window while configuration utility is open
-        self.master.withdraw()
+        self.hide()
         subprocess.run([
             sys.executable,
             os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
         ])
-        self.master.deiconify()
+        self.show()
         self.cfg = load_config()
         self.update_status()
         self.log_msg("Configuration reloaded")
@@ -178,6 +197,7 @@ if __name__ == "__main__":
             sys.executable,
             os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
         ])
-    root = tk.Tk()
-    app = RunnerApp(root)
-    root.mainloop()
+    qt_app = QApplication(sys.argv)
+    window = RunnerApp()
+    window.show()
+    qt_app.exec()
