@@ -4,12 +4,17 @@ from PySide6 import QtCore, QtGui
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
-    QPushButton,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QTextEdit,
+    QListWidget,
     QHBoxLayout,
     QVBoxLayout,
     QMessageBox,
+    QDialog,
+    QCheckBox,
+    QDialogButtonBox,
 )
 import json
 import os
@@ -32,6 +37,8 @@ from pycomm3 import LogixDriver
 import pyodbc
 
 CONFIG_FILE = "config.json"
+TAG_DEFS = {}
+TAG_ORDER = {}
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
@@ -48,6 +55,14 @@ def load_config():
     return {"plc_ip": "", "tags": []}
 
 
+def save_config(cfg: dict) -> None:
+    try:
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(cfg, f)
+    except Exception:
+        pass
+
+
 def ping(ip):
     if not ip:
         return False
@@ -56,10 +71,34 @@ def ping(ip):
     return result.returncode == 0
 
 
-class RunnerApp(QWidget):
+class FieldDialog(QDialog):
+    """Dialog for selecting fields of a structured tag."""
+
+    def __init__(self, parent: QWidget, tag: str, fields: list[str]):
+        super().__init__(parent)
+        self.setWindowTitle(f"Select fields for {tag}")
+        self._checks: list[QCheckBox] = []
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Select fields to import from {tag}:"))
+        for field in fields:
+            cb = QCheckBox(field)
+            layout.addWidget(cb)
+            self._checks.append(cb)
+        layout.addWidget(QLabel("Leave all unchecked to import the entire tag"))
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected(self) -> list[str]:
+        return [c.text() for c in self._checks if c.isChecked()]
+
+
+class MainWindow(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("PLC Runner")
+        self.setWindowTitle("PLC Dashboard")
 
         self.cfg = load_config()
         self.running = False
@@ -68,6 +107,32 @@ class RunnerApp(QWidget):
 
         layout = QVBoxLayout(self)
 
+        # ----- configuration widgets -----
+        ip_row = QHBoxLayout()
+        self.ip_edit = QLineEdit()
+        self.browse_btn = QPushButton("Connect & Browse")
+        self.browse_btn.clicked.connect(self.connect_and_browse)
+        ip_row.addWidget(QLabel("PLC IP:"))
+        ip_row.addWidget(self.ip_edit)
+        ip_row.addWidget(self.browse_btn)
+        layout.addLayout(ip_row)
+
+        self.available_list = QListWidget()
+        self.selected_list = QListWidget()
+        self.add_btn = QPushButton("->")
+        self.add_btn.clicked.connect(self.add_selected)
+        self.remove_btn = QPushButton("<-")
+        self.remove_btn.clicked.connect(self.remove_selected)
+        mid_col = QVBoxLayout()
+        mid_col.addWidget(self.add_btn)
+        mid_col.addWidget(self.remove_btn)
+        lists_row = QHBoxLayout()
+        lists_row.addWidget(self.available_list)
+        lists_row.addLayout(mid_col)
+        lists_row.addWidget(self.selected_list)
+        layout.addLayout(lists_row)
+
+        # ----- run control widgets -----
         btn_row = QHBoxLayout()
         self.run_btn = QPushButton("Run")
         self.run_btn.clicked.connect(self.start)
@@ -77,10 +142,6 @@ class RunnerApp(QWidget):
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
         btn_row.addWidget(self.stop_btn)
-
-        self.cfg_btn = QPushButton("Reconfigure")
-        self.cfg_btn.clicked.connect(self.reconfigure)
-        btn_row.addWidget(self.cfg_btn)
         layout.addLayout(btn_row)
 
         self.log = QTextEdit()
@@ -95,6 +156,8 @@ class RunnerApp(QWidget):
         self.timer.start(5000)
         self.update_status()
 
+        self.load_from_cfg()
+
     def log_msg(self, msg):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"{timestamp} - {msg}"
@@ -106,14 +169,122 @@ class RunnerApp(QWidget):
         cursor.movePosition(QtGui.QTextCursor.End)
         self.log.setTextCursor(cursor)
 
+    # ----- configuration helpers -----
+    def load_from_cfg(self) -> None:
+        self.ip_edit.setText(self.cfg.get("plc_ip", ""))
+        for tag in self.cfg.get("tags", []):
+            self.selected_list.addItem(tag)
+
+    def save_to_cfg(self) -> None:
+        self.cfg = {
+            "plc_ip": self.ip_edit.text().strip(),
+            "tags": [
+                self.selected_list.item(i).text() for i in range(self.selected_list.count())
+            ],
+        }
+        save_config(self.cfg)
+
     def update_status(self):
         ip = self.cfg.get("plc_ip", "")
         status = "Connected" if ping(ip) else "Disconnected"
         self.status.setText(f"PLC IP: {ip}   Status: {status}")
 
+    def connect_and_browse(self) -> None:
+        plc_ip = self.ip_edit.text().strip()
+        if not plc_ip:
+            QMessageBox.critical(self, "Error", "Please enter PLC IP")
+            return
+
+        self.browse_btn.setEnabled(False)
+        QApplication.processEvents()
+
+        global TAG_DEFS, TAG_ORDER
+        try:
+            with LogixDriver(plc_ip) as plc:
+                tags = plc.get_tag_list("*")
+            TAG_DEFS = {t["tag_name"]: t for t in tags}
+            tag_names = list(TAG_DEFS.keys())
+            TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
+
+            previous = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
+            self.available_list.clear()
+            self.selected_list.clear()
+
+            bases_selected = {p.split(".")[0] for p in previous if p.split(".")[0] in tag_names}
+            for name in tag_names:
+                if name not in bases_selected:
+                    self.available_list.addItem(name)
+            for tag in previous:
+                if tag.split(".")[0] in tag_names:
+                    self.selected_list.addItem(tag)
+            QMessageBox.information(self, "Success", f"Fetched {len(tag_names)} tags")
+        except Exception as e:
+            QMessageBox.critical(self, "Connection error", str(e))
+        finally:
+            self.browse_btn.setEnabled(True)
+
+    def add_selected(self) -> None:
+        indices = self.available_list.selectedIndexes()
+        if not indices:
+            return
+        plc_ip = self.ip_edit.text().strip()
+        try:
+            with LogixDriver(plc_ip) as plc:
+                for idx in reversed(indices):
+                    item = self.available_list.takeItem(idx.row())
+                    tag = item.text()
+                    fields = None
+                    try:
+                        res = plc.read(tag)
+                        if res is not None and isinstance(res.value, dict):
+                            fields = list(res.value.keys())
+                    except Exception:
+                        fields = None
+                    if fields:
+                        dlg = FieldDialog(self, tag, fields)
+                        if dlg.exec() == QDialog.Accepted:
+                            chosen = dlg.selected()
+                            if chosen:
+                                for field in chosen:
+                                    entry = f"{tag}.{field}"
+                                    if not self._in_selected(entry):
+                                        self.selected_list.addItem(entry)
+                                continue
+                    if not self._in_selected(tag):
+                        self.selected_list.addItem(tag)
+        except Exception as e:
+            QMessageBox.critical(self, "Read error", str(e))
+
+    def remove_selected(self) -> None:
+        indices = self.selected_list.selectedIndexes()
+        for idx in reversed(indices):
+            entry = self.selected_list.takeItem(idx.row()).text()
+            base = entry.split(".")[0]
+            remaining = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
+            if not any(item == base or item.startswith(f"{base}.") for item in remaining):
+                self._reinsert_available(base)
+
+    def _in_selected(self, tag: str) -> bool:
+        return any(self.selected_list.item(i).text() == tag for i in range(self.selected_list.count()))
+
+    def _reinsert_available(self, tag: str) -> None:
+        try:
+            target_idx = TAG_ORDER[tag]
+        except KeyError:
+            self.available_list.addItem(tag)
+            return
+        items = [self.available_list.item(i).text() for i in range(self.available_list.count())]
+        insert_pos = len(items)
+        for i, it in enumerate(items):
+            if TAG_ORDER.get(it, float("inf")) > target_idx:
+                insert_pos = i
+                break
+        self.available_list.insertItem(insert_pos, tag)
+
     def start(self):
         if self.running:
             return
+        self.save_to_cfg()
         if not self.cfg.get("tags"):
             QMessageBox.warning(self, "No tags", "Configure tags first")
             return
@@ -129,19 +300,6 @@ class RunnerApp(QWidget):
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.log_msg("Stopped")
-
-    def reconfigure(self):
-        self.stop()
-        # hide main window while configuration utility is open
-        self.hide()
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
-        self.show()
-        self.cfg = load_config()
-        self.update_status()
-        self.log_msg("Configuration reloaded")
 
     def loop(self):
         while self.running:
@@ -182,6 +340,13 @@ class RunnerApp(QWidget):
                 self.log_msg(f"Error: {e}")
             time.sleep(1)
 
+    def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover - GUI
+        self.running = False
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+        self.save_to_cfg()
+        super().closeEvent(event)
+
 
 if __name__ == "__main__":
     # Relaunch using pythonw on Windows to avoid a console window
@@ -191,13 +356,7 @@ if __name__ == "__main__":
             subprocess.Popen([pythonw, os.path.abspath(__file__)])
             sys.exit()
 
-    cfg = load_config()
-    if not cfg.get("plc_ip") or not cfg.get("tags"):
-        subprocess.run([
-            sys.executable,
-            os.path.join(os.path.dirname(__file__), "plc_tag_browser.py"),
-        ])
     qt_app = QApplication(sys.argv)
-    window = RunnerApp()
+    window = MainWindow()
     window.show()
     qt_app.exec()
