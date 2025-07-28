@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QCheckBox,
     QDialogButtonBox,
+    QComboBox,
 )
 import json
 import os
@@ -39,6 +40,7 @@ import pyodbc
 CONFIG_FILE = "config.json"
 TAG_DEFS = {}
 TAG_ORDER = {}
+DEFAULT_MACHINES = ["489", "499", "896", "495", "498", "897"]
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
@@ -49,10 +51,14 @@ CONNECTION_STRING = (
 
 
 def load_config():
+    cfg = {}
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE) as f:
-            return json.load(f)
-    return {"plc_ip": "", "tags": []}
+            cfg = json.load(f)
+    cfg.setdefault("plc_ip", "")
+    cfg.setdefault("machines", DEFAULT_MACHINES.copy())
+    cfg.setdefault("machine_tags", {m: [] for m in cfg["machines"]})
+    return cfg
 
 
 def save_config(cfg: dict) -> None:
@@ -124,6 +130,20 @@ class MainWindow(QWidget):
         ip_row.addWidget(self.browse_btn)
         layout.addLayout(ip_row)
 
+        machine_row = QHBoxLayout()
+        self.machine_combo = QComboBox()
+        for m in self.cfg.get("machines", DEFAULT_MACHINES):
+            self.machine_combo.addItem(str(m))
+        self.machine_combo.currentIndexChanged.connect(self.load_machine_tags)
+        self.machine_edit = QLineEdit()
+        self.machine_add_btn = QPushButton("Add Machine")
+        self.machine_add_btn.clicked.connect(self.add_machine)
+        machine_row.addWidget(QLabel("Machine:"))
+        machine_row.addWidget(self.machine_combo)
+        machine_row.addWidget(self.machine_edit)
+        machine_row.addWidget(self.machine_add_btn)
+        layout.addLayout(machine_row)
+
         self.available_list = QListWidget()
         self.selected_list = QListWidget()
         self.add_btn = QPushButton("->")
@@ -182,16 +202,10 @@ class MainWindow(QWidget):
     # ----- configuration helpers -----
     def load_from_cfg(self) -> None:
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
-        for tag in self.cfg.get("tags", []):
-            self.selected_list.addItem(tag)
+        self.load_machine_tags()
 
     def save_to_cfg(self) -> None:
-        self.cfg = {
-            "plc_ip": self.ip_edit.text().strip(),
-            "tags": [
-                self.selected_list.item(i).text() for i in range(self.selected_list.count())
-            ],
-        }
+        self.cfg["plc_ip"] = self.ip_edit.text().strip()
         save_config(self.cfg)
 
     def update_status(self):
@@ -216,17 +230,8 @@ class MainWindow(QWidget):
             tag_names = list(TAG_DEFS.keys())
             TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
 
-            previous = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
-            self.available_list.clear()
-            self.selected_list.clear()
-
-            bases_selected = {p.split(".")[0] for p in previous if p.split(".")[0] in tag_names}
-            for name in tag_names:
-                if name not in bases_selected:
-                    self.available_list.addItem(name)
-            for tag in previous:
-                if tag.split(".")[0] in tag_names:
-                    self.selected_list.addItem(tag)
+            self._update_available_list()
+            self.load_machine_tags()
             QMessageBox.information(self, "Success", f"Fetched {len(tag_names)} tags")
         except Exception as e:
             QMessageBox.critical(self, "Connection error", str(e))
@@ -237,6 +242,7 @@ class MainWindow(QWidget):
         indices = self.available_list.selectedIndexes()
         if not indices:
             return
+        machine = self.machine_combo.currentText()
         plc_ip = self.ip_edit.text().strip()
         try:
             with LogixDriver(plc_ip) as plc:
@@ -259,20 +265,33 @@ class MainWindow(QWidget):
                                     entry = f"{tag}.{field}"
                                     if not self._in_selected(entry):
                                         self.selected_list.addItem(entry)
+                                        self.cfg["machine_tags"].setdefault(machine, []).append(entry)
                                 continue
                     if not self._in_selected(tag):
                         self.selected_list.addItem(tag)
+                        self.cfg["machine_tags"].setdefault(machine, []).append(tag)
+            self.save_to_cfg()
+            self._update_available_list()
         except Exception as e:
             QMessageBox.critical(self, "Read error", str(e))
 
     def remove_selected(self) -> None:
         indices = self.selected_list.selectedIndexes()
+        machine = self.machine_combo.currentText()
         for idx in reversed(indices):
             entry = self.selected_list.takeItem(idx.row()).text()
             base = entry.split(".")[0]
-            remaining = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
-            if not any(item == base or item.startswith(f"{base}.") for item in remaining):
+            if entry in self.cfg.get("machine_tags", {}).get(machine, []):
+                self.cfg["machine_tags"][machine].remove(entry)
+            used = False
+            for m, tags in self.cfg.get("machine_tags", {}).items():
+                if any(t == base or t.startswith(f"{base}.") for t in tags):
+                    used = True
+                    break
+            if not used:
                 self._reinsert_available(base)
+        self.save_to_cfg()
+        self._update_available_list()
 
     def _in_selected(self, tag: str) -> bool:
         return any(self.selected_list.item(i).text() == tag for i in range(self.selected_list.count()))
@@ -291,6 +310,31 @@ class MainWindow(QWidget):
                 break
         self.available_list.insertItem(insert_pos, tag)
 
+    def _update_available_list(self) -> None:
+        assigned = {t.split(".")[0] for tags in self.cfg.get("machine_tags", {}).values() for t in tags}
+        self.available_list.clear()
+        for name in TAG_ORDER:
+            if name not in assigned:
+                self.available_list.addItem(name)
+
+    def load_machine_tags(self) -> None:
+        self.selected_list.clear()
+        machine = self.machine_combo.currentText()
+        for tag in self.cfg.get("machine_tags", {}).get(machine, []):
+            self.selected_list.addItem(tag)
+
+    def add_machine(self) -> None:
+        machine = self.machine_edit.text().strip()
+        if not machine:
+            return
+        if machine not in self.cfg.get("machines", []):
+            self.cfg["machines"].append(machine)
+            self.cfg.setdefault("machine_tags", {})[machine] = []
+            self.machine_combo.addItem(machine)
+        self.machine_combo.setCurrentText(machine)
+        self.machine_edit.clear()
+        self.save_to_cfg()
+
     def _flatten(self, base: str, value):
         """Yield (tag, value) pairs for nested structures."""
         if isinstance(value, dict):
@@ -306,7 +350,8 @@ class MainWindow(QWidget):
         if self.running:
             return
         self.save_to_cfg()
-        if not self.cfg.get("tags"):
+        machine_tags = self.cfg.get("machine_tags", {})
+        if not any(machine_tags.values()):
             QMessageBox.warning(self, "No tags", "Configure tags first")
             return
         self.running = True
@@ -325,27 +370,29 @@ class MainWindow(QWidget):
     def loop(self):
         while self.running:
             ip = self.cfg.get("plc_ip")
-            tags = self.cfg.get("tags", [])
+            machine_tags = self.cfg.get("machine_tags", {})
             try:
                 with LogixDriver(ip) as plc, pyodbc.connect(CONNECTION_STRING) as conn:
                     cur = conn.cursor()
-                    for tag in tags:
-                        try:
-                            res = plc.read(tag)
-                        except Exception as e:
-                            self.log_msg(f"Failed reading {tag}: {e}")
-                            continue
+                    for machine, tags in machine_tags.items():
+                        for tag in tags:
+                            try:
+                                res = plc.read(tag)
+                            except Exception as e:
+                                self.log_msg(f"Failed reading {tag}: {e}")
+                                continue
 
-                        if res is not None and res.value is not None:
-                            ts = datetime.now()
-                            for tname, val in self._flatten(tag, res.value):
-                                cur.execute(
-                                    "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
-                                    ts,
-                                    tname,
-                                    str(val),
-                                )
-                                self.log_msg(f"Wrote {tname} = {val}")
+                            if res is not None and res.value is not None:
+                                ts = datetime.now()
+                                for tname, val in self._flatten(tag, res.value):
+                                    cur.execute(
+                                        "INSERT INTO PLCData (Timestamp, TagName, Value, Machine) VALUES (?, ?, ?, ?)",
+                                        ts,
+                                        tname,
+                                        str(val),
+                                        machine,
+                                    )
+                                    self.log_msg(f"Wrote {machine}:{tname} = {val}")
                     conn.commit()
                 self.log_msg("Read and stored tags")
             except Exception as e:
