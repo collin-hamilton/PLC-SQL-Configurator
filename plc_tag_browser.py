@@ -87,7 +87,7 @@ class Browser(QWidget):
         self.setWindowTitle("PLC Tag Import Utility")
 
         self.ip_edit = QLineEdit()
-        self.browse_btn = QPushButton("Connect & Browse")
+        self.browse_btn = QPushButton("Browse")
         self.browse_btn.clicked.connect(self.connect_and_browse)
 
         ip_row = QHBoxLayout()

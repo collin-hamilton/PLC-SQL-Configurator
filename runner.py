@@ -96,6 +96,8 @@ class FieldDialog(QDialog):
 
 
 class MainWindow(QWidget):
+    log_signal = QtCore.Signal(str)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PLC Dashboard")
@@ -104,13 +106,14 @@ class MainWindow(QWidget):
         self.running = False
         self.thread: threading.Thread | None = None
         self.log_lines: list[str] = []
+        self.log_signal.connect(self._append_log)
 
         layout = QVBoxLayout(self)
 
         # ----- configuration widgets -----
         ip_row = QHBoxLayout()
         self.ip_edit = QLineEdit()
-        self.browse_btn = QPushButton("Connect & Browse")
+        self.browse_btn = QPushButton("Browse")
         self.browse_btn.clicked.connect(self.connect_and_browse)
         ip_row.addWidget(QLabel("PLC IP:"))
         ip_row.addWidget(self.ip_edit)
@@ -158,7 +161,7 @@ class MainWindow(QWidget):
 
         self.load_from_cfg()
 
-    def log_msg(self, msg):
+    def _append_log(self, msg: str) -> None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"{timestamp} - {msg}"
         self.log_lines.append(entry)
@@ -168,6 +171,9 @@ class MainWindow(QWidget):
         cursor = self.log.textCursor()
         cursor.movePosition(QtGui.QTextCursor.End)
         self.log.setTextCursor(cursor)
+
+    def log_msg(self, msg: str) -> None:
+        self.log_signal.emit(msg)
 
     # ----- configuration helpers -----
     def load_from_cfg(self) -> None:
