@@ -291,6 +291,17 @@ class MainWindow(QWidget):
                 break
         self.available_list.insertItem(insert_pos, tag)
 
+    def _flatten(self, base: str, value):
+        """Yield (tag, value) pairs for nested structures."""
+        if isinstance(value, dict):
+            for field, val in value.items():
+                yield from self._flatten(f"{base}.{field}", val)
+        elif isinstance(value, (list, tuple)):
+            for idx, val in enumerate(value):
+                yield from self._flatten(f"{base}[{idx}]", val)
+        else:
+            yield base, value
+
     def start(self):
         if self.running:
             return
@@ -327,32 +338,14 @@ class MainWindow(QWidget):
 
                         if res is not None and res.value is not None:
                             ts = datetime.now()
-                            if isinstance(res.value, dict):
-                                for field, val in res.value.items():
-                                    cur.execute(
-                                        "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
-                                        ts,
-                                        f"{tag}.{field}",
-                                        str(val),
-                                    )
-                                    self.log_msg(f"Wrote {tag}.{field} = {val}")
-                            elif isinstance(res.value, (list, tuple)):
-                                for idx, val in enumerate(res.value):
-                                    cur.execute(
-                                        "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
-                                        ts,
-                                        f"{tag}[{idx}]",
-                                        str(val),
-                                    )
-                                    self.log_msg(f"Wrote {tag}[{idx}] = {val}")
-                            else:
+                            for tname, val in self._flatten(tag, res.value):
                                 cur.execute(
                                     "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
                                     ts,
-                                    tag,
-                                    str(res.value),
+                                    tname,
+                                    str(val),
                                 )
-                                self.log_msg(f"Wrote {tag} = {res.value}")
+                                self.log_msg(f"Wrote {tname} = {val}")
                     conn.commit()
                 self.log_msg("Read and stored tags")
             except Exception as e:
