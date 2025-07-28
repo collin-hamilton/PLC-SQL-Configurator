@@ -67,7 +67,11 @@ def ping(ip):
     if not ip:
         return False
     cmd = ["ping", "-c", "1", ip] if os.name != "nt" else ["ping", "-n", "1", ip]
-    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kwargs = {}
+    if os.name == "nt":
+        # prevent a console window from flashing for each ping
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
     return result.returncode == 0
 
 
