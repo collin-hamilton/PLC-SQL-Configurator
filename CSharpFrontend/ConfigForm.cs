@@ -53,12 +53,31 @@ namespace MESDashboardFrontend
             var psi = new ProcessStartInfo("python", string.Join(' ', new[] { "tag_cli.py" }.Concat(args)))
             {
                 RedirectStandardOutput = true,
-                UseShellExecute = false
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
             };
+
             using var proc = Process.Start(psi);
             string output = proc!.StandardOutput.ReadToEnd();
+            string err = proc.StandardError.ReadToEnd();
             proc.WaitForExit();
-            return JsonDocument.Parse(output);
+
+            if (proc.ExitCode != 0)
+            {
+                var message = string.IsNullOrWhiteSpace(err) ? output : err;
+                throw new Exception(message.Trim());
+            }
+
+            try
+            {
+                return JsonDocument.Parse(output);
+            }
+            catch (JsonException)
+            {
+                var message = string.IsNullOrWhiteSpace(output) ? err : output;
+                throw new Exception(message.Trim());
+            }
         }
 
         private void connectButton_Click(object sender, EventArgs e)
