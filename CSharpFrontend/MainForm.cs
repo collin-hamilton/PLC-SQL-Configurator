@@ -24,8 +24,10 @@ namespace MESDashboardFrontend
             if (backendProcess == null)
             {
                 backendProcess = new Process();
+                var script = Path.Combine(AppContext.BaseDirectory, "backend.py");
                 backendProcess.StartInfo.FileName = "python";
-                backendProcess.StartInfo.Arguments = "backend.py";
+                backendProcess.StartInfo.Arguments = script;
+                backendProcess.StartInfo.WorkingDirectory = AppContext.BaseDirectory;
                 backendProcess.StartInfo.UseShellExecute = false;
                 backendProcess.StartInfo.CreateNoWindow = true;
                 backendProcess.StartInfo.RedirectStandardOutput = true;
