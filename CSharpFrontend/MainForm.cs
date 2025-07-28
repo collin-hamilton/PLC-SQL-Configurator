@@ -47,7 +47,26 @@ namespace MESDashboardFrontend
 
         private void configButton_Click(object sender, EventArgs e)
         {
-            Process.Start("notepad", "config.json");
+            // Launch the original Python configuration wizard so users can
+            // browse PLC tags and update config.json. Fall back to opening the
+            // file directly if Python is unavailable.
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "python",
+                    Arguments = "plc_tag_browser.py",
+                    UseShellExecute = false,
+                };
+                using var proc = Process.Start(psi);
+                proc?.WaitForExit();
+            }
+            catch (Exception)
+            {
+                // If launching the wizard fails, open the config file for
+                // manual editing.
+                Process.Start("notepad", "config.json");
+            }
         }
 
         private void AppendLog(string line)
