@@ -13,3 +13,14 @@ The `CSharpFrontend` directory contains a Windows Forms application. It
 launches `backend.py`, displays log output and connection status, and provides a
 built-in configuration wizard for selecting PLC tags. Configuration is saved to
 `config.json`.
+
+## Building the frontend
+
+Install the .NET 6 SDK (or newer). From the `CSharpFrontend` directory run:
+
+```
+dotnet run
+```
+
+You can also open `MESDashboardFrontend.csproj` in Visual Studio. Do not run the
+`*.cs` files with Python—they are C# source files, not scripts.
