@@ -50,7 +50,8 @@ namespace MESDashboardFrontend
 
         private JsonDocument RunCli(params string[] args)
         {
-            var psi = new ProcessStartInfo("python", string.Join(' ', new[] { "tag_cli.py" }.Concat(args)))
+            var script = Path.Combine(AppContext.BaseDirectory, "tag_cli.py");
+            var psi = new ProcessStartInfo("python", string.Join(' ', new[] { script }.Concat(args)))
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
