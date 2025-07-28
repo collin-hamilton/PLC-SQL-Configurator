@@ -336,6 +336,15 @@ class MainWindow(QWidget):
                                         str(val),
                                     )
                                     self.log_msg(f"Wrote {tag}.{field} = {val}")
+                            elif isinstance(res.value, (list, tuple)):
+                                for idx, val in enumerate(res.value):
+                                    cur.execute(
+                                        "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
+                                        ts,
+                                        f"{tag}[{idx}]",
+                                        str(val),
+                                    )
+                                    self.log_msg(f"Wrote {tag}[{idx}] = {val}")
                             else:
                                 cur.execute(
                                     "INSERT INTO PLCData (Timestamp, TagName, Value) VALUES (?, ?, ?)",
