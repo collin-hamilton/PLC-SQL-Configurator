@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTextEdit,
     QListWidget,
+    QListWidgetItem,
     QHBoxLayout,
     QVBoxLayout,
     QMessageBox,
@@ -148,35 +149,41 @@ class MainWindow(QWidget):
         ip_row.addWidget(self.browse_btn)
         layout.addLayout(ip_row)
 
-        machine_row = QHBoxLayout()
-        machine_row.addWidget(QLabel("Machine:"))
+        # machine controls column
         self.machine_combo = QComboBox()
         for m in self.cfg.get("machines", DEFAULT_MACHINES):
             self.machine_combo.addItem(str(m))
         self.machine_combo.currentIndexChanged.connect(self.load_machine_tags)
-        machine_row.addWidget(self.machine_combo)
-        layout.addLayout(machine_row)
 
-        # collapsible add machine controls
         self.machine_toggle = QToolButton()
-        self.machine_toggle.setText("Add Machine")
+        self.machine_toggle.setText("\u25BA Add Machine")
         self.machine_toggle.setCheckable(True)
         self.machine_toggle.setChecked(False)
-        self.machine_toggle.setArrowType(QtCore.Qt.RightArrow)
-        self.machine_toggle.clicked.connect(
-            lambda checked: self.toggle_machine_section(checked)
-        )
-        layout.addWidget(self.machine_toggle)
+        self.machine_toggle.clicked.connect(self.toggle_machine_section)
+        self.machine_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
 
         self.machine_section = QFrame()
         self.machine_section.setVisible(False)
-        machine_edit_row = QHBoxLayout(self.machine_section)
+        machine_section_layout = QVBoxLayout(self.machine_section)
+        machine_section_layout.addWidget(
+            QLabel("Enter a new machine number and press Add")
+        )
+        machine_edit_row = QHBoxLayout()
         self.machine_edit = QLineEdit()
         self.machine_add_btn = QPushButton("Add")
         self.machine_add_btn.clicked.connect(self.add_machine)
         machine_edit_row.addWidget(self.machine_edit)
         machine_edit_row.addWidget(self.machine_add_btn)
-        layout.addWidget(self.machine_section)
+        machine_section_layout.addLayout(machine_edit_row)
+
+        machine_col = QVBoxLayout()
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Machine:"))
+        row.addWidget(self.machine_combo)
+        machine_col.addLayout(row)
+        machine_col.addWidget(self.machine_toggle)
+        machine_col.addWidget(self.machine_section)
+        machine_col.addStretch()
 
         self.available_list = QListWidget()
         self.selected_list = QListWidget()
@@ -188,6 +195,7 @@ class MainWindow(QWidget):
         mid_col.addWidget(self.add_btn)
         mid_col.addWidget(self.remove_btn)
         lists_row = QHBoxLayout()
+        lists_row.addLayout(machine_col)
         lists_row.addWidget(self.available_list)
         lists_row.addLayout(mid_col)
         lists_row.addWidget(self.selected_list)
@@ -283,9 +291,8 @@ class MainWindow(QWidget):
         plc_ip = self.ip_edit.text().strip()
         try:
             with LogixDriver(plc_ip) as plc:
-                for idx in reversed(indices):
-                    item = self.available_list.takeItem(idx.row())
-                    tag = item.text()
+                for idx in indices:
+                    tag = self.available_list.item(idx.row()).text()
                     fields = None
                     try:
                         res = plc.read(tag)
@@ -300,91 +307,69 @@ class MainWindow(QWidget):
                             if chosen:
                                 for field in chosen:
                                     entry = f"{tag}.{field}"
-                                    if not self._in_selected(entry):
-                                        self.selected_list.addItem(entry)
-                                        (
-                                            self.cfg
-                                            .setdefault("machine_tags", {})
-                                            .setdefault(machine, [])
-                                            .append(entry)
+                                    if not self._in_selected(entry, machine):
+                                        item = QListWidgetItem(
+                                            f"{entry} ({machine})"
                                         )
+                                        item.setData(
+                                            QtCore.Qt.UserRole,
+                                            (machine, entry),
+                                        )
+                                        self.selected_list.addItem(item)
+                                        self.cfg.setdefault(
+                                            "machine_tags", {}
+                                        ).setdefault(machine, []).append(entry)
                                 continue
-                    if not self._in_selected(tag):
-                        self.selected_list.addItem(tag)
-                        (
-                            self.cfg
-                            .setdefault("machine_tags", {})
-                            .setdefault(machine, [])
-                            .append(tag)
-                        )
+                    if not self._in_selected(tag, machine):
+                        item = QListWidgetItem(f"{tag} ({machine})")
+                        item.setData(QtCore.Qt.UserRole, (machine, tag))
+                        self.selected_list.addItem(item)
+                        self.cfg.setdefault(
+                            "machine_tags", {}
+                        ).setdefault(machine, []).append(tag)
             self.save_to_cfg()
-            self._update_available_list()
         except Exception as e:
             QMessageBox.critical(self, "Read error", str(e))
 
     def remove_selected(self) -> None:
         indices = self.selected_list.selectedIndexes()
-        machine = self.machine_combo.currentText()
         for idx in reversed(indices):
-            entry = self.selected_list.takeItem(idx.row()).text()
-            base = entry.split(".")[0]
+            item = self.selected_list.takeItem(idx.row())
+            data = item.data(QtCore.Qt.UserRole)
+            if not data:
+                continue
+            machine, entry = data
             if entry in self.cfg.get("machine_tags", {}).get(machine, []):
                 self.cfg["machine_tags"][machine].remove(entry)
-            used = False
-            for m, tags in self.cfg.get("machine_tags", {}).items():
-                if any(t == base or t.startswith(f"{base}.") for t in tags):
-                    used = True
-                    break
-            if not used:
-                self._reinsert_available(base)
         self.save_to_cfg()
-        self._update_available_list()
 
-    def _in_selected(self, tag: str) -> bool:
-        return any(
-            self.selected_list.item(i).text() == tag
-            for i in range(self.selected_list.count())
-        )
-
-    def _reinsert_available(self, tag: str) -> None:
-        try:
-            target_idx = TAG_ORDER[tag]
-        except KeyError:
-            self.available_list.addItem(tag)
-            return
-        items = [
-            self.available_list.item(i).text()
-            for i in range(self.available_list.count())
-        ]
-        insert_pos = len(items)
-        for i, it in enumerate(items):
-            if TAG_ORDER.get(it, float("inf")) > target_idx:
-                insert_pos = i
-                break
-        self.available_list.insertItem(insert_pos, tag)
+    def _in_selected(self, tag: str, machine: str) -> bool:
+        for i in range(self.selected_list.count()):
+            item = self.selected_list.item(i)
+            data = item.data(QtCore.Qt.UserRole)
+            if data and data[0] == machine and data[1] == tag:
+                return True
+        return False
 
     def _update_available_list(self) -> None:
-        assigned = {
-            t.split(".")[0]
-            for tags in self.cfg.get("machine_tags", {}).values()
-            for t in tags
-        }
+        """Populate the available tag list with all tags."""
         self.available_list.clear()
         for name in TAG_ORDER:
-            if name not in assigned:
-                self.available_list.addItem(name)
+            self.available_list.addItem(name)
 
     def toggle_machine_section(self, checked: bool) -> None:
         """Show or hide the add-machine controls."""
         self.machine_section.setVisible(checked)
-        arrow = QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow
-        self.machine_toggle.setArrowType(arrow)
+        arrow = "\u25BC" if checked else "\u25BA"
+        self.machine_toggle.setText(f"{arrow} Add Machine")
 
     def load_machine_tags(self) -> None:
         self.selected_list.clear()
         machine = self.machine_combo.currentText()
         for tag in self.cfg.get("machine_tags", {}).get(machine, []):
-            self.selected_list.addItem(tag)
+            item = QListWidgetItem(f"{tag} ({machine})")
+            item.setData(QtCore.Qt.UserRole, (machine, tag))
+            self.selected_list.addItem(item)
 
     def add_machine(self) -> None:
         machine = self.machine_edit.text().strip()
