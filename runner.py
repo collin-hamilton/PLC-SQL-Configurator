@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialogButtonBox,
     QComboBox,
+    QToolButton,
+    QFrame,
 )
 import json
 import os
@@ -30,7 +32,10 @@ if os.name == "nt":
     try:
         import ctypes
 
-        ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
+        ctypes.windll.user32.ShowWindow(
+            ctypes.windll.kernel32.GetConsoleWindow(),
+            0,
+        )
     except Exception:
         pass
 
@@ -72,12 +77,21 @@ def save_config(cfg: dict) -> None:
 def ping(ip):
     if not ip:
         return False
-    cmd = ["ping", "-c", "1", ip] if os.name != "nt" else ["ping", "-n", "1", ip]
+    cmd = (
+        ["ping", "-c", "1", ip]
+        if os.name != "nt"
+        else ["ping", "-n", "1", ip]
+    )
     kwargs = {}
     if os.name == "nt":
         # prevent a console window from flashing for each ping
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+    result = subprocess.run(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **kwargs,
+    )
     return result.returncode == 0
 
 
@@ -95,8 +109,12 @@ class FieldDialog(QDialog):
             cb = QCheckBox(field)
             layout.addWidget(cb)
             self._checks.append(cb)
-        layout.addWidget(QLabel("Leave all unchecked to import the entire tag"))
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        layout.addWidget(
+            QLabel("Leave all unchecked to import the entire tag")
+        )
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -131,18 +149,34 @@ class MainWindow(QWidget):
         layout.addLayout(ip_row)
 
         machine_row = QHBoxLayout()
+        machine_row.addWidget(QLabel("Machine:"))
         self.machine_combo = QComboBox()
         for m in self.cfg.get("machines", DEFAULT_MACHINES):
             self.machine_combo.addItem(str(m))
         self.machine_combo.currentIndexChanged.connect(self.load_machine_tags)
-        self.machine_edit = QLineEdit()
-        self.machine_add_btn = QPushButton("Add Machine")
-        self.machine_add_btn.clicked.connect(self.add_machine)
-        machine_row.addWidget(QLabel("Machine:"))
         machine_row.addWidget(self.machine_combo)
-        machine_row.addWidget(self.machine_edit)
-        machine_row.addWidget(self.machine_add_btn)
         layout.addLayout(machine_row)
+
+        # collapsible add machine controls
+        self.machine_toggle = QToolButton()
+        self.machine_toggle.setText("Add Machine")
+        self.machine_toggle.setCheckable(True)
+        self.machine_toggle.setChecked(False)
+        self.machine_toggle.setArrowType(QtCore.Qt.RightArrow)
+        self.machine_toggle.clicked.connect(
+            lambda checked: self.toggle_machine_section(checked)
+        )
+        layout.addWidget(self.machine_toggle)
+
+        self.machine_section = QFrame()
+        self.machine_section.setVisible(False)
+        machine_edit_row = QHBoxLayout(self.machine_section)
+        self.machine_edit = QLineEdit()
+        self.machine_add_btn = QPushButton("Add")
+        self.machine_add_btn.clicked.connect(self.add_machine)
+        machine_edit_row.addWidget(self.machine_edit)
+        machine_edit_row.addWidget(self.machine_add_btn)
+        layout.addWidget(self.machine_section)
 
         self.available_list = QListWidget()
         self.selected_list = QListWidget()
@@ -229,10 +263,13 @@ class MainWindow(QWidget):
             TAG_DEFS = {t["tag_name"]: t for t in tags}
             tag_names = list(TAG_DEFS.keys())
             TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
-
             self._update_available_list()
             self.load_machine_tags()
-            QMessageBox.information(self, "Success", f"Fetched {len(tag_names)} tags")
+            QMessageBox.information(
+                self,
+                "Success",
+                f"Fetched {len(tag_names)} tags",
+            )
         except Exception as e:
             QMessageBox.critical(self, "Connection error", str(e))
         finally:
@@ -265,11 +302,21 @@ class MainWindow(QWidget):
                                     entry = f"{tag}.{field}"
                                     if not self._in_selected(entry):
                                         self.selected_list.addItem(entry)
-                                        self.cfg["machine_tags"].setdefault(machine, []).append(entry)
+                                        (
+                                            self.cfg
+                                            .setdefault("machine_tags", {})
+                                            .setdefault(machine, [])
+                                            .append(entry)
+                                        )
                                 continue
                     if not self._in_selected(tag):
                         self.selected_list.addItem(tag)
-                        self.cfg["machine_tags"].setdefault(machine, []).append(tag)
+                        (
+                            self.cfg
+                            .setdefault("machine_tags", {})
+                            .setdefault(machine, [])
+                            .append(tag)
+                        )
             self.save_to_cfg()
             self._update_available_list()
         except Exception as e:
@@ -294,7 +341,10 @@ class MainWindow(QWidget):
         self._update_available_list()
 
     def _in_selected(self, tag: str) -> bool:
-        return any(self.selected_list.item(i).text() == tag for i in range(self.selected_list.count()))
+        return any(
+            self.selected_list.item(i).text() == tag
+            for i in range(self.selected_list.count())
+        )
 
     def _reinsert_available(self, tag: str) -> None:
         try:
@@ -302,7 +352,10 @@ class MainWindow(QWidget):
         except KeyError:
             self.available_list.addItem(tag)
             return
-        items = [self.available_list.item(i).text() for i in range(self.available_list.count())]
+        items = [
+            self.available_list.item(i).text()
+            for i in range(self.available_list.count())
+        ]
         insert_pos = len(items)
         for i, it in enumerate(items):
             if TAG_ORDER.get(it, float("inf")) > target_idx:
@@ -311,11 +364,21 @@ class MainWindow(QWidget):
         self.available_list.insertItem(insert_pos, tag)
 
     def _update_available_list(self) -> None:
-        assigned = {t.split(".")[0] for tags in self.cfg.get("machine_tags", {}).values() for t in tags}
+        assigned = {
+            t.split(".")[0]
+            for tags in self.cfg.get("machine_tags", {}).values()
+            for t in tags
+        }
         self.available_list.clear()
         for name in TAG_ORDER:
             if name not in assigned:
                 self.available_list.addItem(name)
+
+    def toggle_machine_section(self, checked: bool) -> None:
+        """Show or hide the add-machine controls."""
+        self.machine_section.setVisible(checked)
+        arrow = QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow
+        self.machine_toggle.setArrowType(arrow)
 
     def load_machine_tags(self) -> None:
         self.selected_list.clear()
@@ -372,7 +435,9 @@ class MainWindow(QWidget):
             ip = self.cfg.get("plc_ip")
             machine_tags = self.cfg.get("machine_tags", {})
             try:
-                with LogixDriver(ip) as plc, pyodbc.connect(CONNECTION_STRING) as conn:
+                with LogixDriver(ip) as plc, pyodbc.connect(
+                    CONNECTION_STRING
+                ) as conn:
                     cur = conn.cursor()
                     for machine, tags in machine_tags.items():
                         for tag in tags:
@@ -384,22 +449,31 @@ class MainWindow(QWidget):
 
                             if res is not None and res.value is not None:
                                 ts = datetime.now()
-                                for tname, val in self._flatten(tag, res.value):
+                                for tname, val in self._flatten(
+                                    tag,
+                                    res.value,
+                                ):
                                     cur.execute(
-                                        "INSERT INTO PLCData (Timestamp, TagName, Value, Machine) VALUES (?, ?, ?, ?)",
+                                        (
+                                            "INSERT INTO PLCData (Timestamp, "
+                                            "TagName, Value, Machine) "
+                                            "VALUES (?, ?, ?, ?)"
+                                        ),
                                         ts,
                                         tname,
                                         str(val),
                                         machine,
                                     )
-                                    self.log_msg(f"Wrote {machine}:{tname} = {val}")
+                                    self.log_msg(
+                                        f"Wrote {machine}:{tname} = {val}"
+                                    )
                     conn.commit()
                 self.log_msg("Read and stored tags")
             except Exception as e:
                 self.log_msg(f"Error: {e}")
             time.sleep(1)
 
-    def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover - GUI
+    def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover
         self.running = False
         if self.thread is not None:
             self.thread.join(timeout=1)
