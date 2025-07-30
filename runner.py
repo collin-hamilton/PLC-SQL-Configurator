@@ -26,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, time as dt_time
 
 # hide console window on Windows to avoid stray cmd window
 if os.name == "nt":
@@ -54,6 +54,12 @@ CONNECTION_STRING = (
     "Trusted_Connection=yes;"
     "Encrypt=no;"
 )
+
+# ----- runtime schedule -----
+RUN_START = dt_time(6, 30)
+RUN_END = dt_time(22, 30)
+# Monday is 0 and Sunday is 6; factory runs Monday-Saturday
+RUN_DAYS = set(range(6))
 
 
 def load_config():
@@ -96,6 +102,15 @@ def ping(ip):
     return result.returncode == 0
 
 
+def factory_open(now: datetime | None = None) -> bool:
+    """Return True if the factory should be running at the given time."""
+    now = now or datetime.now()
+    return (
+        now.weekday() in RUN_DAYS
+        and RUN_START <= now.time() <= RUN_END
+    )
+
+
 class FieldDialog(QDialog):
     """Dialog for selecting fields of a structured tag."""
 
@@ -135,6 +150,7 @@ class MainWindow(QWidget):
         self.running = False
         self.thread: threading.Thread | None = None
         self.log_lines: list[str] = []
+        self.last_closed_log = 0.0
         self.log_signal.connect(self._append_log)
 
         layout = QVBoxLayout(self)
@@ -417,6 +433,14 @@ class MainWindow(QWidget):
 
     def loop(self):
         while self.running:
+            if not factory_open():
+                if time.time() - self.last_closed_log >= 60:
+                    self.log_msg("Factory Closed - Production Halted")
+                    self.last_closed_log = time.time()
+                time.sleep(1)
+                continue
+
+            self.last_closed_log = 0.0
             ip = self.cfg.get("plc_ip")
             machine_tags = self.cfg.get("machine_tags", {})
             try:
