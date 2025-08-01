@@ -1,9 +1,10 @@
-"""PLC Tag selection utility using PySide6.
+"""plc tag selection utility using pyside6.
 
-This is a simplified reimplementation of the original Tkinter based tool.
-It allows the user to connect to a PLC, browse tags and select which ones
-should be stored in the configuration file.
-"""
+this script is a simplified rewrite of the original tkinter tag browser. it
+allows a user to connect to a logix plc, list every available tag and pick the
+ones that should be written to a configuration file. the configuration is saved
+as json so the runner application can later read it and know which tags to
+monitor."""
 
 from __future__ import annotations
 
@@ -28,13 +29,16 @@ from PySide6.QtWidgets import (
 
 from pycomm3 import LogixDriver
 
+# path to the json configuration used to store plc ip and selected tags
 CONFIG_FILE = "config.json"
+# dictionary of tag definitions keyed by tag name
 TAG_DEFS = {}
+# dictionary used to maintain the order that tags were received from the plc
 TAG_ORDER = {}
 
 
 def load_config() -> dict:
-    """Load existing configuration if available."""
+    """load existing configuration from disk if it exists."""
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r") as f:
@@ -45,7 +49,7 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    """Persist configuration to disk."""
+    """write the configuration dictionary to disk."""
     try:
         with open(CONFIG_FILE, "w") as f:
             json.dump(cfg, f)
@@ -54,38 +58,44 @@ def save_config(cfg: dict) -> None:
 
 
 class FieldDialog(QDialog):
-    """Dialog for selecting fields of a structured tag."""
+    """dialog that lets the user choose specific fields from a structure tag."""
 
     def __init__(self, parent: QWidget, tag: str, fields: list[str]):
         super().__init__(parent)
+        # store which check boxes are created so we can return selections
         self.setWindowTitle(f"Select fields for {tag}")
         self._checks: list[QCheckBox] = []
 
         layout = QVBoxLayout(self)
+        # instructions for the user
         layout.addWidget(QLabel(f"Select fields to import from {tag}:"))
         for field in fields:
+            # create a check box for every field of the structure
             cb = QCheckBox(field)
             layout.addWidget(cb)
             self._checks.append(cb)
         layout.addWidget(
             QLabel("Leave all unchecked to import the entire tag")
         )
+        # ok and cancel buttons for the dialog
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def selected(self) -> list[str]:
+        # collect names of fields that the user checked
         return [c.text() for c in self._checks if c.isChecked()]
 
 
 class Browser(QWidget):
-    """Main application window."""
+    """main window that handles plc communication and tag selection."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PLC Tag Import Utility")
 
+        # widgets for plc address entry and browsing tags
         self.ip_edit = QLineEdit()
         self.browse_btn = QPushButton("Browse")
         self.browse_btn.clicked.connect(self.connect_and_browse)
@@ -95,9 +105,11 @@ class Browser(QWidget):
         ip_row.addWidget(self.ip_edit)
         ip_row.addWidget(self.browse_btn)
 
+        # lists for showing available tags and those already selected
         self.available_list = QListWidget()
         self.selected_list = QListWidget()
 
+        # buttons to move tags between the two lists
         self.add_btn = QPushButton("->")
         self.add_btn.clicked.connect(self.add_selected)
         self.remove_btn = QPushButton("<-")
@@ -110,6 +122,7 @@ class Browser(QWidget):
         lists_row.addLayout(mid_col)
         lists_row.addWidget(self.selected_list)
 
+        # button to write the configuration and exit
         self.apply_btn = QPushButton("Apply and Close")
         self.apply_btn.clicked.connect(self.apply_and_close)
 
@@ -118,16 +131,19 @@ class Browser(QWidget):
         layout.addLayout(lists_row)
         layout.addWidget(self.apply_btn)
 
+        # load configuration from previous runs
         self.cfg = load_config()
         self.load_from_cfg()
 
     # ----- utility methods -----
     def load_from_cfg(self) -> None:
+        # populate widgets from previously saved configuration
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
         for tag in self.cfg.get("tags", []):
             self.selected_list.addItem(tag)
 
     def save_to_cfg(self) -> None:
+        # gather current settings and write them to disk
         self.cfg = {
             "plc_ip": self.ip_edit.text().strip(),
             "tags": [self.selected_list.item(i).text() for i in range(self.selected_list.count())],
@@ -136,6 +152,7 @@ class Browser(QWidget):
 
     # ----- slots -----
     def connect_and_browse(self) -> None:
+        # connect to the plc and retrieve the list of tags
         plc_ip = self.ip_edit.text().strip()
         if not plc_ip:
             QMessageBox.critical(self, "Error", "Please enter PLC IP")
@@ -152,14 +169,17 @@ class Browser(QWidget):
             tag_names = list(TAG_DEFS.keys())
             TAG_ORDER = {name: i for i, name in enumerate(tag_names)}
 
+            # remember current selections so we can keep them checked after refresh
             previous = [self.selected_list.item(i).text() for i in range(self.selected_list.count())]
             self.available_list.clear()
             self.selected_list.clear()
 
+            # add base tags that are not already selected
             bases_selected = {p.split(".")[0] for p in previous if p.split(".")[0] in tag_names}
             for name in tag_names:
                 if name not in bases_selected:
                     self.available_list.addItem(name)
+            # repopulate previously selected tags if they still exist
             for tag in previous:
                 if tag.split(".")[0] in tag_names:
                     self.selected_list.addItem(tag)
@@ -177,16 +197,19 @@ class Browser(QWidget):
         try:
             with LogixDriver(plc_ip) as plc:
                 for idx in reversed(indices):
+                    # remove the tag from the available list as it is being processed
                     item = self.available_list.takeItem(idx.row())
                     tag = item.text()
                     fields = None
                     try:
+                        # attempt to read the tag to detect if it is a structure
                         res = plc.read(tag)
                         if res is not None and isinstance(res.value, dict):
                             fields = list(res.value.keys())
                     except Exception:
                         fields = None
                     if fields:
+                        # show dialog so user can pick which fields to add
                         dlg = FieldDialog(self, tag, fields)
                         if dlg.exec() == QDialog.Accepted:
                             chosen = dlg.selected()
@@ -196,12 +219,14 @@ class Browser(QWidget):
                                     if not self._in_selected(entry):
                                         self.selected_list.addItem(entry)
                                 continue
+                    # if there were no fields or none selected, store the whole tag
                     if not self._in_selected(tag):
                         self.selected_list.addItem(tag)
         except Exception as e:
             QMessageBox.critical(self, "Read error", str(e))
 
     def remove_selected(self) -> None:
+        # remove chosen tags from the selected list and reinsert bases if needed
         indices = self.selected_list.selectedIndexes()
         for idx in reversed(indices):
             entry = self.selected_list.takeItem(idx.row()).text()
@@ -211,14 +236,17 @@ class Browser(QWidget):
                 self._reinsert_available(base)
 
     def apply_and_close(self) -> None:
+        # save the current configuration and exit the dialog
         self.save_to_cfg()
         self.close()
 
     # ----- helpers -----
     def _in_selected(self, tag: str) -> bool:
+        # check if the given tag text already exists in the selected list
         return any(self.selected_list.item(i).text() == tag for i in range(self.selected_list.count()))
 
     def _reinsert_available(self, tag: str) -> None:
+        # insert the tag back into the available list while keeping original order
         try:
             target_idx = TAG_ORDER[tag]
         except KeyError:
@@ -233,11 +261,13 @@ class Browser(QWidget):
         self.available_list.insertItem(insert_pos, tag)
 
     def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover - GUI
+        # persist configuration when the window is closed
         self.save_to_cfg()
         super().closeEvent(event)
 
 
 if __name__ == "__main__":
+    # create the qt application and launch the browser window
     app = QApplication([])
     browser = Browser()
     browser.show()
