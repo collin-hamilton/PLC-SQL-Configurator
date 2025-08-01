@@ -1,4 +1,8 @@
-"""PLC runner application implemented using PySide6."""
+"""plc runner application implemented using pyside6.
+
+this program provides a dashboard for reading tags from a logix plc and
+storing them in a sql database. it also allows configuring which machines and
+tags are monitored. the interface is built with pyside6."""
 
 from PySide6 import QtCore, QtGui
 from PySide6.QtWidgets import (
@@ -43,10 +47,15 @@ if os.name == "nt":
 from pycomm3 import LogixDriver
 import pyodbc
 
+# path to the json configuration file shared with the browser utility
 CONFIG_FILE = "config.json"
+# last tag definitions loaded from the plc
 TAG_DEFS = {}
+# mapping used to keep tags in their original order
 TAG_ORDER = {}
+# default list of machine numbers shown on first run
 DEFAULT_MACHINES = ["489", "499", "896", "495", "498", "897"]
+# odbc connection string for the sql server database
 CONNECTION_STRING = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
@@ -56,13 +65,15 @@ CONNECTION_STRING = (
 )
 
 # ----- runtime schedule -----
+# times when data collection should be active
 RUN_START = dt_time(6, 30)
 RUN_END = dt_time(22, 30)
-# Monday is 0 and Sunday is 6; factory runs Monday-Saturday
+# monday is 0 and sunday is 6; the factory runs monday through saturday
 RUN_DAYS = set(range(6))
 
 
 def load_config():
+    """read configuration values from disk or initialize defaults."""
     cfg = {}
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE) as f:
@@ -74,6 +85,7 @@ def load_config():
 
 
 def save_config(cfg: dict) -> None:
+    """write the current configuration dictionary to disk."""
     try:
         with open(CONFIG_FILE, "w") as f:
             json.dump(cfg, f)
@@ -82,6 +94,7 @@ def save_config(cfg: dict) -> None:
 
 
 def ping(ip):
+    """check connectivity to the given ip address using the system ping."""
     if not ip:
         return False
     cmd = (
@@ -103,7 +116,7 @@ def ping(ip):
 
 
 def factory_open(now: datetime | None = None) -> bool:
-    """Return True if the factory should be running at the given time."""
+    """return true when the current time falls inside normal production hours."""
     now = now or datetime.now()
     return (
         now.weekday() in RUN_DAYS
@@ -112,16 +125,19 @@ def factory_open(now: datetime | None = None) -> bool:
 
 
 class FieldDialog(QDialog):
-    """Dialog for selecting fields of a structured tag."""
+    """dialog for choosing fields of a structured tag."""
 
     def __init__(self, parent: QWidget, tag: str, fields: list[str]):
         super().__init__(parent)
+        # store check boxes for each possible field
         self.setWindowTitle(f"Select fields for {tag}")
         self._checks: list[QCheckBox] = []
 
         layout = QVBoxLayout(self)
+        # instructions label shown above the list
         layout.addWidget(QLabel(f"Select fields to import from {tag}:"))
         for field in fields:
+            # create a check box for every field name
             cb = QCheckBox(field)
             layout.addWidget(cb)
             self._checks.append(cb)
@@ -136,26 +152,32 @@ class FieldDialog(QDialog):
         layout.addWidget(buttons)
 
     def selected(self) -> list[str]:
+        # return a list of field names that the user chose
         return [c.text() for c in self._checks if c.isChecked()]
 
 
 class MainWindow(QWidget):
+    """primary gui window used during runtime."""
+
     log_signal = QtCore.Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PLC Dashboard")
 
+        # internal state used during runs
         self.cfg = load_config()
         self.running = False
         self.thread: threading.Thread | None = None
         self.log_lines: list[str] = []
         self.last_closed_log = 0.0
+        # route log messages from worker thread back to the gui
         self.log_signal.connect(self._append_log)
 
         layout = QVBoxLayout(self)
 
         # ----- configuration widgets -----
+        # row for entering the plc ip and browsing available tags
         ip_row = QHBoxLayout()
         self.ip_edit = QLineEdit()
         self.browse_btn = QPushButton("Browse")
@@ -172,6 +194,7 @@ class MainWindow(QWidget):
         self.machine_combo.currentIndexChanged.connect(self.load_machine_tags)
 
         self.machine_toggle = QToolButton()
+        # collapsible section for adding additional machines
         self.machine_toggle.setText("\u25BA Add Machine")
         self.machine_toggle.setCheckable(True)
         self.machine_toggle.setChecked(False)
@@ -179,6 +202,7 @@ class MainWindow(QWidget):
         self.machine_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
 
         self.machine_section = QFrame()
+        # initially hidden widget containing add-machine controls
         self.machine_section.setVisible(False)
         machine_section_layout = QVBoxLayout(self.machine_section)
         machine_section_layout.addWidget(
@@ -187,6 +211,7 @@ class MainWindow(QWidget):
         machine_edit_row = QHBoxLayout()
         self.machine_edit = QLineEdit()
         self.machine_add_btn = QPushButton("Add")
+        # button inserts the new machine number into the combo box
         self.machine_add_btn.clicked.connect(self.add_machine)
         machine_edit_row.addWidget(self.machine_edit)
         machine_edit_row.addWidget(self.machine_add_btn)
@@ -201,6 +226,7 @@ class MainWindow(QWidget):
         machine_col.addWidget(self.machine_section)
         machine_col.addStretch()
 
+        # lists used to manage which tags are monitored for each machine
         self.available_list = QListWidget()
         self.selected_list = QListWidget()
         self.add_btn = QPushButton("->")
@@ -229,6 +255,7 @@ class MainWindow(QWidget):
         btn_row.addWidget(self.stop_btn)
         layout.addLayout(btn_row)
 
+        # text box displaying recent log messages
         self.log = QTextEdit()
         self.log.setReadOnly(True)
         layout.addWidget(self.log)
@@ -236,6 +263,7 @@ class MainWindow(QWidget):
         self.status = QLabel()
         layout.addWidget(self.status)
 
+        # periodically refresh plc connection status
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.update_status)
         self.timer.start(5000)
@@ -259,19 +287,23 @@ class MainWindow(QWidget):
 
     # ----- configuration helpers -----
     def load_from_cfg(self) -> None:
+        # fill gui fields from configuration on startup
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
         self.load_machine_tags()
 
     def save_to_cfg(self) -> None:
+        # store current gui state in the config file
         self.cfg["plc_ip"] = self.ip_edit.text().strip()
         save_config(self.cfg)
 
     def update_status(self):
+        # called periodically to show connection state
         ip = self.cfg.get("plc_ip", "")
         status = "Connected" if ping(ip) else "Disconnected"
         self.status.setText(f"PLC IP: {ip}   Status: {status}")
 
     def connect_and_browse(self) -> None:
+        # fetch the list of tags from the plc
         plc_ip = self.ip_edit.text().strip()
         if not plc_ip:
             QMessageBox.critical(self, "Error", "Please enter PLC IP")
@@ -300,6 +332,7 @@ class MainWindow(QWidget):
             self.browse_btn.setEnabled(True)
 
     def add_selected(self) -> None:
+        # add tags from the available list to the selected list
         indices = self.available_list.selectedIndexes()
         if not indices:
             return
@@ -317,6 +350,7 @@ class MainWindow(QWidget):
                     except Exception:
                         fields = None
                     if fields:
+                        # ask the user which fields of the structure to track
                         dlg = FieldDialog(self, tag, fields)
                         if dlg.exec() == QDialog.Accepted:
                             chosen = dlg.selected()
@@ -337,6 +371,7 @@ class MainWindow(QWidget):
                                         ).setdefault(machine, []).append(entry)
                                 continue
                     if not self._in_selected(tag, machine):
+                        # add entire tag if no specific fields selected
                         item = QListWidgetItem(f"{tag} ({machine})")
                         item.setData(QtCore.Qt.UserRole, (machine, tag))
                         self.selected_list.addItem(item)
@@ -348,6 +383,7 @@ class MainWindow(QWidget):
             QMessageBox.critical(self, "Read error", str(e))
 
     def remove_selected(self) -> None:
+        # delete entries from the selected list and config
         indices = self.selected_list.selectedIndexes()
         for idx in reversed(indices):
             item = self.selected_list.takeItem(idx.row())
@@ -400,17 +436,21 @@ class MainWindow(QWidget):
         self.save_to_cfg()
 
     def _flatten(self, base: str, value):
-        """Yield (tag, value) pairs for nested structures."""
+        """yield (tag, value) pairs for nested structures."""
+        # dictionaries represent structures; recurse into each field
         if isinstance(value, dict):
             for field, val in value.items():
                 yield from self._flatten(f"{base}.{field}", val)
         elif isinstance(value, (list, tuple)):
+            # lists and tuples represent arrays
             for idx, val in enumerate(value):
                 yield from self._flatten(f"{base}[{idx}]", val)
         else:
+            # primitive value
             yield base, value
 
     def start(self):
+        # spawn the worker thread that polls the plc
         if self.running:
             return
         self.save_to_cfg()
@@ -426,12 +466,14 @@ class MainWindow(QWidget):
         self.log_msg("Started")
 
     def stop(self):
+        # signal the worker thread to stop and update buttons
         self.running = False
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.log_msg("Stopped")
 
     def loop(self):
+        # worker thread body: read data and push to sql
         while self.running:
             if not factory_open():
                 if time.time() - self.last_closed_log >= 60:
@@ -441,6 +483,7 @@ class MainWindow(QWidget):
                 continue
 
             self.last_closed_log = 0.0
+            # read each configured tag and push the value to sql
             ip = self.cfg.get("plc_ip")
             machine_tags = self.cfg.get("machine_tags", {})
             try:
@@ -473,6 +516,7 @@ class MainWindow(QWidget):
                                         str(val),
                                         machine,
                                     )
+                                    # log each successful insert
                                     self.log_msg(
                                         f"Wrote {machine}:{tname} = {val}"
                                     )
@@ -483,6 +527,7 @@ class MainWindow(QWidget):
             time.sleep(1)
 
     def closeEvent(self, event: QtCore.QEvent) -> None:  # pragma: no cover
+        # stop the worker thread and save state when window closes
         self.running = False
         if self.thread is not None:
             self.thread.join(timeout=1)
@@ -491,13 +536,15 @@ class MainWindow(QWidget):
 
 
 if __name__ == "__main__":
-    # Relaunch using pythonw on Windows to avoid a console window
+    # entry point when launched directly
+    # relaunch using pythonw on windows to avoid a console window
     if os.name == "nt" and not sys.executable.lower().endswith("pythonw.exe"):
         pythonw = sys.executable.replace("python.exe", "pythonw.exe")
         if os.path.exists(pythonw):
             subprocess.Popen([pythonw, os.path.abspath(__file__)])
             sys.exit()
 
+    # start the qt event loop
     qt_app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
