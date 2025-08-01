@@ -102,10 +102,3 @@ create table PLCData (
 - if no tags appear in the browser verify that the plc address is reachable and
   that `pycomm3` can communicate with it.
 - logging output in the dashboard should help diagnose most runtime failures.
-
-## contributing
-
-this codebase is intentionally straightforward. pull requests with improvements
-or bug fixes are welcome. please keep comments and docstrings in lowercase as a
-style convention used throughout the repository.
-
