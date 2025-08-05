@@ -75,6 +75,25 @@ machine. the format resembles the following:
 }
 ```
 
+### idle monitoring
+
+the dashboard can optionally watch a set of tags for activity. if none of the
+watched tags change for five minutes a separate flag tag is written true. when a
+reason tag later receives a nonzero value the script logs the active badge id,
+the reason and the idle duration in minutes to the `Operation_Idle_Log` table.
+after recording the entry the flag tag is reset to false. configure the feature
+by adding the following keys to `config.json`:
+
+```json
+{
+    "idle_watch_tags": ["tag_a", "tag_b"],
+    "idle_flag_tag": "Idle_Flag",
+    "idle_reason_tag": "Idle_Reason"
+}
+```
+
+`Active_BadgeID` is read automatically and does not need to be configured.
+
 ## testing connectivity
 
 `push_test.py` demonstrates how to write a value to one tag and read another in

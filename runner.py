@@ -81,6 +81,9 @@ def load_config():
     cfg.setdefault("plc_ip", "")
     cfg.setdefault("machines", DEFAULT_MACHINES.copy())
     cfg.setdefault("machine_tags", {m: [] for m in cfg["machines"]})
+    cfg.setdefault("idle_watch_tags", [])
+    cfg.setdefault("idle_flag_tag", "")
+    cfg.setdefault("idle_reason_tag", "")
     return cfg
 
 
@@ -173,6 +176,13 @@ class MainWindow(QWidget):
         self.last_closed_log = 0.0
         # route log messages from worker thread back to the gui
         self.log_signal.connect(self._append_log)
+
+        # state used for idle monitoring
+        self._idle_values: dict[str, object] = {}
+        self._idle_last_change = time.time()
+        self._idle_flagged = False
+        self._idle_start = 0.0
+        self._last_reason = 0
 
         layout = QVBoxLayout(self)
 
@@ -449,6 +459,84 @@ class MainWindow(QWidget):
             # primitive value
             yield base, value
 
+    def _handle_idle(self, plc: LogixDriver, cur) -> None:
+        """monitor configured tags and log idle reasons."""
+        watch = self.cfg.get("idle_watch_tags", [])
+        flag_tag = self.cfg.get("idle_flag_tag")
+        reason_tag = self.cfg.get("idle_reason_tag")
+        if not watch or not flag_tag or not reason_tag:
+            return
+
+        now = time.time()
+        changed = False
+        for tag in watch:
+            try:
+                res = plc.read(tag)
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed reading {tag}: {e}")
+                return
+            val = res.value if res else None
+            if self._idle_values.get(tag) != val:
+                changed = True
+                self._idle_values[tag] = val
+
+        if changed:
+            self._idle_last_change = now
+            if self._idle_flagged:
+                try:
+                    plc.write((flag_tag, False))
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed writing {flag_tag}: {e}")
+                self._idle_flagged = False
+        elif (
+            not self._idle_flagged
+            and now - self._idle_last_change >= 5 * 60
+        ):
+            try:
+                plc.write((flag_tag, True))
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed writing {flag_tag}: {e}")
+            else:
+                self._idle_flagged = True
+                self._idle_start = self._idle_last_change
+                self.log_msg(f"Idle detected - set {flag_tag} true")
+
+        if not self._idle_flagged:
+            return
+
+        try:
+            res = plc.read(reason_tag)
+        except Exception as e:  # pragma: no cover - network
+            self.log_msg(f"Failed reading {reason_tag}: {e}")
+            return
+        reason_val = res.value if res else None
+        if reason_val in (0, None) or reason_val == self._last_reason:
+            return
+
+        try:
+            badge_res = plc.read("Active_BadgeID")
+            badge_val = int(badge_res.value) if badge_res and badge_res.value else 0
+            downtime = int((now - self._idle_start) / 60)
+            cur.execute(
+                (
+                    "INSERT INTO Operation_Idle_Log "
+                    "(BadgeID, IdleReason, Downtime) VALUES (?, ?, ?)"
+                ),
+                badge_val,
+                int(reason_val),
+                downtime,
+            )
+            plc.write((flag_tag, False))
+            self.log_msg(
+                f"Logged idle reason {reason_val} for badge {badge_val}"
+            )
+        except Exception as e:  # pragma: no cover - network
+            self.log_msg(f"Failed logging idle reason: {e}")
+        else:
+            self._idle_flagged = False
+            self._last_reason = reason_val
+            self._idle_last_change = now
+
     def start(self):
         # spawn the worker thread that polls the plc
         if self.running:
@@ -520,6 +608,7 @@ class MainWindow(QWidget):
                                     self.log_msg(
                                         f"Wrote {machine}:{tname} = {val}"
                                     )
+                    self._handle_idle(plc, cur)
                     conn.commit()
                 self.log_msg("Read and stored tags")
             except Exception as e:
