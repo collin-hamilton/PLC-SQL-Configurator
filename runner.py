@@ -186,6 +186,8 @@ class MainWindow(QWidget):
         self._idle_flagged = False
         self._idle_start = 0.0
         self._last_reason = 0
+        self._idle_badge = 0
+        self._idle_initial_badge = 0
 
         layout = QVBoxLayout(self)
 
@@ -522,6 +524,9 @@ class MainWindow(QWidget):
                     self.log_msg(f"Failed writing {flag_tag}: {e}")
                     self.idle_log_msg(f"Failed writing {flag_tag}: {e}")
                 self._idle_flagged = False
+                self._idle_badge = 0
+                self._idle_initial_badge = 0
+                self._last_reason = 0
         elif (
             not self._idle_flagged
             and now - self._idle_last_change >= 5 * 60
@@ -535,11 +540,41 @@ class MainWindow(QWidget):
             else:
                 self._idle_flagged = True
                 self._idle_start = self._idle_last_change
+                self._idle_badge = 0
+                self._last_reason = 0
+                try:
+                    badge_res = plc.read("Active_BadgeID")
+                    self._idle_initial_badge = (
+                        int(badge_res.value) if badge_res and badge_res.value else 0
+                    )
+                    self.idle_log_msg(
+                        f"Initial badge value: {self._idle_initial_badge}"
+                    )
+                except Exception as e:  # pragma: no cover - network
+                    self.idle_log_msg(f"Failed reading Active_BadgeID: {e}")
+                    self._idle_initial_badge = 0
                 self.log_msg(f"Idle detected - set {flag_tag} true")
                 self.idle_log_msg("Idle detected - flag set")
 
         if not self._idle_flagged:
             return
+
+        if not self._idle_badge:
+            try:
+                badge_res = plc.read("Active_BadgeID")
+                badge_val = (
+                    int(badge_res.value) if badge_res and badge_res.value else 0
+                )
+                self.idle_log_msg(f"Read Active_BadgeID: {badge_val}")
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed reading Active_BadgeID: {e}")
+                self.idle_log_msg(f"Failed reading Active_BadgeID: {e}")
+                return
+            if badge_val and badge_val != self._idle_initial_badge:
+                self._idle_badge = badge_val
+                self.idle_log_msg(f"Captured badge {badge_val}")
+            else:
+                return
 
         try:
             res = plc.read(reason_tag)
@@ -552,33 +587,32 @@ class MainWindow(QWidget):
         if reason_val in (0, None) or reason_val == self._last_reason:
             return
 
+        downtime = int((now - self._idle_start) / 60)
         try:
-            badge_res = plc.read("Active_BadgeID")
-            badge_val = int(badge_res.value) if badge_res and badge_res.value else 0
-            self.idle_log_msg(f"Read Active_BadgeID: {badge_val}")
-            downtime = int((now - self._idle_start) / 60)
             cur.execute(
                 (
                     "INSERT INTO Operation_Idle_Log "
                     "(BadgeID, IdleReason, Downtime) VALUES (?, ?, ?)"
                 ),
-                badge_val,
+                self._idle_badge,
                 int(reason_val),
                 downtime,
             )
             plc.write((flag_tag, False))
             self.log_msg(
-                f"Logged idle reason {reason_val} for badge {badge_val}"
+                f"Logged idle reason {reason_val} for badge {self._idle_badge}"
             )
             self.idle_log_msg(
-                f"Wrote idle log badge={badge_val} reason={reason_val} downtime={downtime}"
+                f"Wrote idle log badge={self._idle_badge} reason={reason_val} downtime={downtime}"
             )
         except Exception as e:  # pragma: no cover - network
             self.log_msg(f"Failed logging idle reason: {e}")
             self.idle_log_msg(f"Failed logging idle reason: {e}")
         else:
             self._idle_flagged = False
-            self._last_reason = reason_val
+            self._last_reason = int(reason_val)
+            self._idle_badge = 0
+            self._idle_initial_badge = 0
             self._idle_last_change = now
 
     def start(self):

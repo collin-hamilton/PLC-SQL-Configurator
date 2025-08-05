@@ -78,11 +78,13 @@ machine. the format resembles the following:
 ### idle monitoring
 
 the dashboard can optionally watch a set of tags for activity. if none of the
-watched tags change for five minutes a separate flag tag is written true. when a
-reason tag later receives a nonzero value the script logs the active badge id,
-the reason and the idle duration in minutes to the `Operation_Idle_Log` table.
-after recording the entry the flag tag is reset to false. configure the feature
-by adding the following keys to `config.json`:
+watched tags change for five minutes a separate flag tag is written true. once
+flagged, the script waits for the operator to scan their badge: the
+`Active_BadgeID` tag must change from its value when the idle started. after a
+badge is captured the reason tag is polled until it receives a nonzero value.
+at that point the badge id, reason and idle duration in minutes are written to
+the `Operation_Idle_Log` table and the flag tag is reset to false. configure the
+feature by adding the following keys to `config.json`:
 
 ```json
 {
