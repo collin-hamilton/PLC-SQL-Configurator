@@ -297,6 +297,7 @@ class MainWindow(QWidget):
         # idle-specific log shown beneath the main log
         self.idle_log = QTextEdit()
         self.idle_log.setReadOnly(True)
+        self.idle_log.setMaximumHeight(120)
         layout.addWidget(self.idle_log)
 
         self.status = QLabel()
