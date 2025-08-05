@@ -75,6 +75,38 @@ machine. the format resembles the following:
 }
 ```
 
+### idle monitoring
+
+the dashboard can optionally watch sets of tags for inactivity on multiple
+machines. each configured machine lists tags to watch, a flag tag that is set
+true when those tags stay unchanged for five minutes, and a reason tag for
+operators to enter the idle code. after the flag is set, the script waits for
+`Active_BadgeID` to change and for the reason tag to become nonzero. the badge
+id, reason and idle duration in minutes are then written to the
+`Operation_Idle_Log` table and the flag tag is reset to false. configure the
+feature by adding an `idle_configs` mapping to `config.json`:
+
+```json
+{
+    "idle_configs": {
+        "489": {
+            "watch_tags": ["tag_a", "tag_b"],
+            "flag_tag": "Idle_Flag_489",
+            "reason_tag": "Idle_Reason_489"
+        },
+        "499": {
+            "watch_tags": ["other_tag"],
+            "flag_tag": "Idle_Flag_499",
+            "reason_tag": "Idle_Reason_499"
+        }
+    }
+}
+```
+
+`Active_BadgeID` is read automatically and does not need to be configured. an
+additional log pane beneath the main log shows the loaded idle configuration for
+each machine at startup and reports each idle-related read and write.
+
 ## testing connectivity
 
 `push_test.py` demonstrates how to write a value to one tag and read another in
