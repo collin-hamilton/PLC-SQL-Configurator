@@ -77,26 +77,35 @@ machine. the format resembles the following:
 
 ### idle monitoring
 
-the dashboard can optionally watch a set of tags for activity. if none of the
-watched tags change for five minutes a separate flag tag is written true. once
-flagged, the script waits for the operator to scan their badge: the
-`Active_BadgeID` tag must change from its value when the idle started. after a
-badge is captured the reason tag is polled until it receives a nonzero value.
-at that point the badge id, reason and idle duration in minutes are written to
-the `Operation_Idle_Log` table and the flag tag is reset to false. configure the
-feature by adding the following keys to `config.json`:
+the dashboard can optionally watch sets of tags for inactivity on multiple
+machines. each configured machine lists tags to watch, a flag tag that is set
+true when those tags stay unchanged for five minutes, and a reason tag for
+operators to enter the idle code. after the flag is set, the script waits for
+`Active_BadgeID` to change and for the reason tag to become nonzero. the badge
+id, reason and idle duration in minutes are then written to the
+`Operation_Idle_Log` table and the flag tag is reset to false. configure the
+feature by adding an `idle_configs` mapping to `config.json`:
 
 ```json
 {
-    "idle_watch_tags": ["tag_a", "tag_b"],
-    "idle_flag_tag": "Idle_Flag",
-    "idle_reason_tag": "Idle_Reason"
+    "idle_configs": {
+        "489": {
+            "watch_tags": ["tag_a", "tag_b"],
+            "flag_tag": "Idle_Flag_489",
+            "reason_tag": "Idle_Reason_489"
+        },
+        "499": {
+            "watch_tags": ["other_tag"],
+            "flag_tag": "Idle_Flag_499",
+            "reason_tag": "Idle_Reason_499"
+        }
+    }
 }
 ```
 
-`Active_BadgeID` is read automatically and does not need to be configured.
-an additional log pane beneath the main log shows the loaded idle configuration
-at startup and reports each idle-related read and write.
+`Active_BadgeID` is read automatically and does not need to be configured. an
+additional log pane beneath the main log shows the loaded idle configuration for
+each machine at startup and reports each idle-related read and write.
 
 ## testing connectivity
 

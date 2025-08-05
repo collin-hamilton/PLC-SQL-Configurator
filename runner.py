@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, time as dt_time
 
 # hide console window on Windows to avoid stray cmd window
@@ -81,9 +82,20 @@ def load_config():
     cfg.setdefault("plc_ip", "")
     cfg.setdefault("machines", DEFAULT_MACHINES.copy())
     cfg.setdefault("machine_tags", {m: [] for m in cfg["machines"]})
-    cfg.setdefault("idle_watch_tags", [])
-    cfg.setdefault("idle_flag_tag", "")
-    cfg.setdefault("idle_reason_tag", "")
+    cfg.setdefault("idle_configs", {})
+    if not cfg["idle_configs"] and (
+        cfg.get("idle_watch_tags")
+        or cfg.get("idle_flag_tag")
+        or cfg.get("idle_reason_tag")
+    ):
+        cfg["idle_configs"]["default"] = {
+            "watch_tags": cfg.get("idle_watch_tags", []),
+            "flag_tag": cfg.get("idle_flag_tag", ""),
+            "reason_tag": cfg.get("idle_reason_tag", ""),
+        }
+    cfg.pop("idle_watch_tags", None)
+    cfg.pop("idle_flag_tag", None)
+    cfg.pop("idle_reason_tag", None)
     return cfg
 
 
@@ -159,6 +171,17 @@ class FieldDialog(QDialog):
         return [c.text() for c in self._checks if c.isChecked()]
 
 
+@dataclass
+class IdleState:
+    values: dict[str, object] = field(default_factory=dict)
+    last_change: float = field(default_factory=time.time)
+    flagged: bool = False
+    start: float = 0.0
+    badge: int = 0
+    initial_badge: int = 0
+    last_reason: int = 0
+
+
 class MainWindow(QWidget):
     """primary gui window used during runtime."""
 
@@ -181,13 +204,9 @@ class MainWindow(QWidget):
         self.idle_log_signal.connect(self._append_idle_log)
 
         # state used for idle monitoring
-        self._idle_values: dict[str, object] = {}
-        self._idle_last_change = time.time()
-        self._idle_flagged = False
-        self._idle_start = 0.0
-        self._last_reason = 0
-        self._idle_badge = 0
-        self._idle_initial_badge = 0
+        self._idle_states: dict[str, IdleState] = {
+            name: IdleState() for name in self.cfg.get("idle_configs", {})
+        }
 
         layout = QVBoxLayout(self)
 
@@ -324,13 +343,15 @@ class MainWindow(QWidget):
         # fill gui fields from configuration on startup
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
         self.load_machine_tags()
-        self.idle_log_msg(
-            "Loaded idle config: watch={} flag={} reason={}".format(
-                self.cfg.get("idle_watch_tags", []),
-                self.cfg.get("idle_flag_tag", ""),
-                self.cfg.get("idle_reason_tag", ""),
+        for name, icfg in self.cfg.get("idle_configs", {}).items():
+            self.idle_log_msg(
+                "Loaded idle config {}: watch={} flag={} reason={}".format(
+                    name,
+                    icfg.get("watch_tags", []),
+                    icfg.get("flag_tag", ""),
+                    icfg.get("reason_tag", ""),
+                )
             )
-        )
 
     def save_to_cfg(self) -> None:
         # store current gui state in the config file
@@ -491,129 +512,130 @@ class MainWindow(QWidget):
             yield base, value
 
     def _handle_idle(self, plc: LogixDriver, cur) -> None:
-        """monitor configured tags and log idle reasons."""
-        watch = self.cfg.get("idle_watch_tags", [])
-        flag_tag = self.cfg.get("idle_flag_tag")
-        reason_tag = self.cfg.get("idle_reason_tag")
-        if not watch or not flag_tag or not reason_tag:
+        """monitor configured tags and log idle reasons for each machine."""
+        configs = self.cfg.get("idle_configs", {})
+        if not configs:
             return
 
         now = time.time()
-        changed = False
-        for tag in watch:
-            try:
-                res = plc.read(tag)
-                self.idle_log_msg(f"Read {tag}: {res.value if res else None}")
-            except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading {tag}: {e}")
-                self.idle_log_msg(f"Failed reading {tag}: {e}")
-                return
-            val = res.value if res else None
-            if self._idle_values.get(tag) != val:
-                changed = True
-                self._idle_values[tag] = val
-                self.idle_log_msg(f"{tag} changed to {val}")
-
-        if changed:
-            self._idle_last_change = now
-            if self._idle_flagged:
+        for name, cfg in configs.items():
+            watch = cfg.get("watch_tags", [])
+            flag_tag = cfg.get("flag_tag")
+            reason_tag = cfg.get("reason_tag")
+            if not watch or not flag_tag or not reason_tag:
+                continue
+            state = self._idle_states.setdefault(name, IdleState())
+            changed = False
+            for tag in watch:
                 try:
-                    plc.write((flag_tag, False))
-                    self.idle_log_msg(f"Wrote {flag_tag}: False")
+                    res = plc.read(tag)
+                    self.idle_log_msg(f"[{name}] Read {tag}: {res.value if res else None}")
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed reading {tag}: {e}")
+                    self.idle_log_msg(f"[{name}] Failed reading {tag}: {e}")
+                    changed = True
+                    continue
+                val = res.value if res else None
+                if state.values.get(tag) != val:
+                    changed = True
+                    state.values[tag] = val
+                    self.idle_log_msg(f"[{name}] {tag} changed to {val}")
+
+            if changed:
+                state.last_change = now
+                if state.flagged:
+                    try:
+                        plc.write((flag_tag, False))
+                        self.idle_log_msg(f"[{name}] Wrote {flag_tag}: False")
+                    except Exception as e:  # pragma: no cover - network
+                        self.log_msg(f"Failed writing {flag_tag}: {e}")
+                        self.idle_log_msg(f"[{name}] Failed writing {flag_tag}: {e}")
+                    state.flagged = False
+                    state.badge = 0
+                    state.initial_badge = 0
+                    state.last_reason = 0
+                continue
+            if not state.flagged and now - state.last_change >= 5 * 60:
+                try:
+                    plc.write((flag_tag, True))
+                    self.idle_log_msg(f"[{name}] Wrote {flag_tag}: True")
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed writing {flag_tag}: {e}")
-                    self.idle_log_msg(f"Failed writing {flag_tag}: {e}")
-                self._idle_flagged = False
-                self._idle_badge = 0
-                self._idle_initial_badge = 0
-                self._last_reason = 0
-        elif (
-            not self._idle_flagged
-            and now - self._idle_last_change >= 5 * 60
-        ):
-            try:
-                plc.write((flag_tag, True))
-                self.idle_log_msg(f"Wrote {flag_tag}: True")
-            except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed writing {flag_tag}: {e}")
-                self.idle_log_msg(f"Failed writing {flag_tag}: {e}")
-            else:
-                self._idle_flagged = True
-                self._idle_start = self._idle_last_change
-                self._idle_badge = 0
-                self._last_reason = 0
+                    self.idle_log_msg(f"[{name}] Failed writing {flag_tag}: {e}")
+                else:
+                    state.flagged = True
+                    state.start = state.last_change
+                    state.badge = 0
+                    state.last_reason = 0
+                    try:
+                        badge_res = plc.read("Active_BadgeID")
+                        state.initial_badge = (
+                            int(badge_res.value)
+                            if badge_res and badge_res.value
+                            else 0
+                        )
+                        self.idle_log_msg(
+                            f"[{name}] Initial badge value: {state.initial_badge}"
+                        )
+                    except Exception as e:  # pragma: no cover - network
+                        self.idle_log_msg(f"[{name}] Failed reading Active_BadgeID: {e}")
+                        state.initial_badge = 0
+                    self.log_msg(f"Idle detected for {name} - set {flag_tag} true")
+                    self.idle_log_msg(f"[{name}] Idle detected - flag set")
+            if not state.flagged:
+                continue
+            if not state.badge:
                 try:
                     badge_res = plc.read("Active_BadgeID")
-                    self._idle_initial_badge = (
-                        int(badge_res.value) if badge_res and badge_res.value else 0
-                    )
-                    self.idle_log_msg(
-                        f"Initial badge value: {self._idle_initial_badge}"
-                    )
+                    badge_val = int(badge_res.value) if badge_res and badge_res.value else 0
+                    self.idle_log_msg(f"[{name}] Read Active_BadgeID: {badge_val}")
                 except Exception as e:  # pragma: no cover - network
-                    self.idle_log_msg(f"Failed reading Active_BadgeID: {e}")
-                    self._idle_initial_badge = 0
-                self.log_msg(f"Idle detected - set {flag_tag} true")
-                self.idle_log_msg("Idle detected - flag set")
-
-        if not self._idle_flagged:
-            return
-
-        if not self._idle_badge:
+                    self.log_msg(f"Failed reading Active_BadgeID: {e}")
+                    self.idle_log_msg(f"[{name}] Failed reading Active_BadgeID: {e}")
+                    continue
+                if badge_val and badge_val != state.initial_badge:
+                    state.badge = badge_val
+                    self.idle_log_msg(f"[{name}] Captured badge {badge_val}")
+                else:
+                    continue
             try:
-                badge_res = plc.read("Active_BadgeID")
-                badge_val = (
-                    int(badge_res.value) if badge_res and badge_res.value else 0
-                )
-                self.idle_log_msg(f"Read Active_BadgeID: {badge_val}")
+                res = plc.read(reason_tag)
+                reason_val = res.value if res else None
+                self.idle_log_msg(f"[{name}] Read {reason_tag}: {reason_val}")
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading Active_BadgeID: {e}")
-                self.idle_log_msg(f"Failed reading Active_BadgeID: {e}")
-                return
-            if badge_val and badge_val != self._idle_initial_badge:
-                self._idle_badge = badge_val
-                self.idle_log_msg(f"Captured badge {badge_val}")
+                self.log_msg(f"Failed reading {reason_tag}: {e}")
+                self.idle_log_msg(f"[{name}] Failed reading {reason_tag}: {e}")
+                continue
+            if reason_val in (0, None) or reason_val == state.last_reason:
+                continue
+
+            downtime = int((now - state.start) / 60)
+            try:
+                cur.execute(
+                    (
+                        "INSERT INTO Operation_Idle_Log "
+                        "(BadgeID, IdleReason, Downtime) VALUES (?, ?, ?)"
+                    ),
+                    state.badge,
+                    int(reason_val),
+                    downtime,
+                )
+                plc.write((flag_tag, False))
+                self.log_msg(
+                    f"Logged idle reason {reason_val} for badge {state.badge} ({name})"
+                )
+                self.idle_log_msg(
+                    f"[{name}] Wrote idle log badge={state.badge} reason={reason_val} downtime={downtime}"
+                )
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed logging idle reason: {e}")
+                self.idle_log_msg(f"[{name}] Failed logging idle reason: {e}")
             else:
-                return
-
-        try:
-            res = plc.read(reason_tag)
-            reason_val = res.value if res else None
-            self.idle_log_msg(f"Read {reason_tag}: {reason_val}")
-        except Exception as e:  # pragma: no cover - network
-            self.log_msg(f"Failed reading {reason_tag}: {e}")
-            self.idle_log_msg(f"Failed reading {reason_tag}: {e}")
-            return
-        if reason_val in (0, None) or reason_val == self._last_reason:
-            return
-
-        downtime = int((now - self._idle_start) / 60)
-        try:
-            cur.execute(
-                (
-                    "INSERT INTO Operation_Idle_Log "
-                    "(BadgeID, IdleReason, Downtime) VALUES (?, ?, ?)"
-                ),
-                self._idle_badge,
-                int(reason_val),
-                downtime,
-            )
-            plc.write((flag_tag, False))
-            self.log_msg(
-                f"Logged idle reason {reason_val} for badge {self._idle_badge}"
-            )
-            self.idle_log_msg(
-                f"Wrote idle log badge={self._idle_badge} reason={reason_val} downtime={downtime}"
-            )
-        except Exception as e:  # pragma: no cover - network
-            self.log_msg(f"Failed logging idle reason: {e}")
-            self.idle_log_msg(f"Failed logging idle reason: {e}")
-        else:
-            self._idle_flagged = False
-            self._last_reason = int(reason_val)
-            self._idle_badge = 0
-            self._idle_initial_badge = 0
-            self._idle_last_change = now
+                state.flagged = False
+                state.last_reason = int(reason_val)
+                state.badge = 0
+                state.initial_badge = 0
+                state.last_change = now
 
     def start(self):
         # spawn the worker thread that polls the plc
