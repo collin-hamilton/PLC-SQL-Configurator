@@ -345,7 +345,7 @@ class MainWindow(QWidget):
         self.load_machine_tags()
         for name, icfg in self.cfg.get("idle_configs", {}).items():
             self.idle_log_msg(
-                "Loaded idle config {}: watch={} flag={} reason={}".format(
+                "Loaded idle config {}:\nTag Monitoring= {}\nPLC Trigger Tag= {}\nIdle Reason Tag= {}".format(
                     name,
                     icfg.get("watch_tags", []),
                     icfg.get("flag_tag", ""),
@@ -529,7 +529,6 @@ class MainWindow(QWidget):
             for tag in watch:
                 try:
                     res = plc.read(tag)
-                    self.idle_log_msg(f"[{name}] Read {tag}: {res.value if res else None}")
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed reading {tag}: {e}")
                     self.idle_log_msg(f"[{name}] Failed reading {tag}: {e}")
@@ -555,7 +554,7 @@ class MainWindow(QWidget):
                     state.initial_badge = 0
                     state.last_reason = 0
                 continue
-            if not state.flagged and now - state.last_change >= 5 * 60:
+            if not state.flagged and now - state.last_change >= 1 * 5:
                 try:
                     plc.write((flag_tag, True))
                     self.idle_log_msg(f"[{name}] Wrote {flag_tag}: True")
