@@ -93,6 +93,8 @@ by adding the following keys to `config.json`:
 ```
 
 `Active_BadgeID` is read automatically and does not need to be configured.
+an additional log pane beneath the main log shows the loaded idle configuration
+at startup and reports each idle-related read and write.
 
 ## testing connectivity
 

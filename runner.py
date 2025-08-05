@@ -163,6 +163,7 @@ class MainWindow(QWidget):
     """primary gui window used during runtime."""
 
     log_signal = QtCore.Signal(str)
+    idle_log_signal = QtCore.Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
@@ -173,9 +174,11 @@ class MainWindow(QWidget):
         self.running = False
         self.thread: threading.Thread | None = None
         self.log_lines: list[str] = []
+        self.idle_log_lines: list[str] = []
         self.last_closed_log = 0.0
         # route log messages from worker thread back to the gui
         self.log_signal.connect(self._append_log)
+        self.idle_log_signal.connect(self._append_idle_log)
 
         # state used for idle monitoring
         self._idle_values: dict[str, object] = {}
@@ -270,6 +273,11 @@ class MainWindow(QWidget):
         self.log.setReadOnly(True)
         layout.addWidget(self.log)
 
+        # idle-specific log shown beneath the main log
+        self.idle_log = QTextEdit()
+        self.idle_log.setReadOnly(True)
+        layout.addWidget(self.idle_log)
+
         self.status = QLabel()
         layout.addWidget(self.status)
 
@@ -295,11 +303,32 @@ class MainWindow(QWidget):
     def log_msg(self, msg: str) -> None:
         self.log_signal.emit(msg)
 
+    def _append_idle_log(self, msg: str) -> None:
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        entry = f"{timestamp} - {msg}"
+        self.idle_log_lines.append(entry)
+        if len(self.idle_log_lines) > 500:
+            self.idle_log_lines = self.idle_log_lines[-500:]
+        self.idle_log.setPlainText("\n".join(self.idle_log_lines) + "\n")
+        cursor = self.idle_log.textCursor()
+        cursor.movePosition(QtGui.QTextCursor.End)
+        self.idle_log.setTextCursor(cursor)
+
+    def idle_log_msg(self, msg: str) -> None:
+        self.idle_log_signal.emit(msg)
+
     # ----- configuration helpers -----
     def load_from_cfg(self) -> None:
         # fill gui fields from configuration on startup
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
         self.load_machine_tags()
+        self.idle_log_msg(
+            "Loaded idle config: watch={} flag={} reason={}".format(
+                self.cfg.get("idle_watch_tags", []),
+                self.cfg.get("idle_flag_tag", ""),
+                self.cfg.get("idle_reason_tag", ""),
+            )
+        )
 
     def save_to_cfg(self) -> None:
         # store current gui state in the config file
@@ -472,21 +501,26 @@ class MainWindow(QWidget):
         for tag in watch:
             try:
                 res = plc.read(tag)
+                self.idle_log_msg(f"Read {tag}: {res.value if res else None}")
             except Exception as e:  # pragma: no cover - network
                 self.log_msg(f"Failed reading {tag}: {e}")
+                self.idle_log_msg(f"Failed reading {tag}: {e}")
                 return
             val = res.value if res else None
             if self._idle_values.get(tag) != val:
                 changed = True
                 self._idle_values[tag] = val
+                self.idle_log_msg(f"{tag} changed to {val}")
 
         if changed:
             self._idle_last_change = now
             if self._idle_flagged:
                 try:
                     plc.write((flag_tag, False))
+                    self.idle_log_msg(f"Wrote {flag_tag}: False")
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed writing {flag_tag}: {e}")
+                    self.idle_log_msg(f"Failed writing {flag_tag}: {e}")
                 self._idle_flagged = False
         elif (
             not self._idle_flagged
@@ -494,28 +528,34 @@ class MainWindow(QWidget):
         ):
             try:
                 plc.write((flag_tag, True))
+                self.idle_log_msg(f"Wrote {flag_tag}: True")
             except Exception as e:  # pragma: no cover - network
                 self.log_msg(f"Failed writing {flag_tag}: {e}")
+                self.idle_log_msg(f"Failed writing {flag_tag}: {e}")
             else:
                 self._idle_flagged = True
                 self._idle_start = self._idle_last_change
                 self.log_msg(f"Idle detected - set {flag_tag} true")
+                self.idle_log_msg("Idle detected - flag set")
 
         if not self._idle_flagged:
             return
 
         try:
             res = plc.read(reason_tag)
+            reason_val = res.value if res else None
+            self.idle_log_msg(f"Read {reason_tag}: {reason_val}")
         except Exception as e:  # pragma: no cover - network
             self.log_msg(f"Failed reading {reason_tag}: {e}")
+            self.idle_log_msg(f"Failed reading {reason_tag}: {e}")
             return
-        reason_val = res.value if res else None
         if reason_val in (0, None) or reason_val == self._last_reason:
             return
 
         try:
             badge_res = plc.read("Active_BadgeID")
             badge_val = int(badge_res.value) if badge_res and badge_res.value else 0
+            self.idle_log_msg(f"Read Active_BadgeID: {badge_val}")
             downtime = int((now - self._idle_start) / 60)
             cur.execute(
                 (
@@ -530,8 +570,12 @@ class MainWindow(QWidget):
             self.log_msg(
                 f"Logged idle reason {reason_val} for badge {badge_val}"
             )
+            self.idle_log_msg(
+                f"Wrote idle log badge={badge_val} reason={reason_val} downtime={downtime}"
+            )
         except Exception as e:  # pragma: no cover - network
             self.log_msg(f"Failed logging idle reason: {e}")
+            self.idle_log_msg(f"Failed logging idle reason: {e}")
         else:
             self._idle_flagged = False
             self._last_reason = reason_val
