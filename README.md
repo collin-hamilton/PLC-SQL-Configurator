@@ -3,14 +3,16 @@
 this repository contains a small collection of scripts that work together to
 collect tag data from a logix plc and store it in a microsoft sql server
 database. the code is intentionally minimal so it can run without extra
-infrastructure. the gui portions are built with pyside6 and all scripts use the
-`pycomm3` library for plc communication.
+infrastructure. the gui portions are built with pyside6. Allen-Bradley PLC
+communication uses the `pycomm3` library while Beckhoff support relies on
+`pyads`.
 
 ## contents
 
 - `plc_tag_browser.py` - gui tool used to browse all tags on a plc and select
   which ones should be monitored.
-- `plc_tag_editor.py` - simple gui for viewing tag values and writing updates.
+- `AB_plc_tag_editor.py` - gui for viewing and writing Allen-Bradley tag values.
+- `beckoff_tag_editor.py` - gui for viewing and writing Beckhoff tag values.
 - `runner.py` - main dashboard application that connects to the plc at runtime
   and continuously writes tag values to sql server.
 - `push_test.py` - simple script for manually reading and writing a single tag;
@@ -21,6 +23,7 @@ infrastructure. the gui portions are built with pyside6 and all scripts use the
 - python 3.10 or newer
 - pyside6
 - pycomm3
+- pyads
 - pyodbc and a suitable odbc driver for sql server
 
 all dependencies can be installed using `pip install -r requirements.txt` if a
@@ -35,11 +38,13 @@ select tags by moving them from the list of available tags to the selected list.
 structured tags can be expanded so that only specific fields are tracked. when
 you close the dialog the chosen tags and plc ip are saved to `config.json`.
 
-## running the tag editor
+## running the tag editors
 
-execute `python plc_tag_editor.py`. once connected to a plc it lists every tag
-in the controller. selecting a tag reads its current value into the text box.
-enter a new value and press the write button to update the tag on the plc.
+execute `python AB_plc_tag_editor.py` for Allen-Bradley controllers or
+`python beckoff_tag_editor.py` for Beckhoff controllers. once connected, the
+windows list every tag in the controller. selecting a tag reads its current
+value into the text box. enter a new value and press the write button to update
+the tag on the plc.
 
 ## running the dashboard
 
