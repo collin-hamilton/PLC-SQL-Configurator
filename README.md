@@ -10,6 +10,7 @@ infrastructure. the gui portions are built with pyside6 and all scripts use the
 
 - `plc_tag_browser.py` - gui tool used to browse all tags on a plc and select
   which ones should be monitored.
+- `plc_tag_editor.py` - simple gui for viewing tag values and writing updates.
 - `runner.py` - main dashboard application that connects to the plc at runtime
   and continuously writes tag values to sql server.
 - `push_test.py` - simple script for manually reading and writing a single tag;
@@ -33,6 +34,12 @@ the target plc. once connected it will list every tag the controller exposes.
 select tags by moving them from the list of available tags to the selected list.
 structured tags can be expanded so that only specific fields are tracked. when
 you close the dialog the chosen tags and plc ip are saved to `config.json`.
+
+## running the tag editor
+
+execute `python plc_tag_editor.py`. once connected to a plc it lists every tag
+in the controller. selecting a tag reads its current value into the text box.
+enter a new value and press the write button to update the tag on the plc.
 
 ## running the dashboard
 
