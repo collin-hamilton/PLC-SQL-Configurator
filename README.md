@@ -32,7 +32,9 @@ individually.
 
 on windows hosts without a full twincat installation copy `TcAdsDll.dll` into a
 `dependencies` folder beside these scripts. the beckhoff tag editor adds this
-directory to the dll search path before importing `pyads`.
+directory to the dll search path and points `TWINCAT3DIR` there so the bundled
+ADS router can start. if the route to the plc has not been configured the editor
+will attempt to add one automatically when you connect.
 
 ## running the tag browser
 

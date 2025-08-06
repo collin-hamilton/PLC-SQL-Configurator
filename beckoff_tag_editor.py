@@ -28,7 +28,9 @@ if sys.platform.startswith("win"):
     deps = Path(__file__).resolve().parent / "dependencies"
     if deps.exists():
         os.add_dll_directory(str(deps))
-        os.environ.pop("TWINCAT3DIR", None)
+        # Point the expected TwinCAT directory to our bundled dependencies so
+        # ``TcAdsDll.dll`` can initialise its router without a full install.
+        os.environ.setdefault("TWINCAT3DIR", str(deps))
 
 import pyads
 
@@ -83,6 +85,24 @@ class TagEditor(QWidget):
             net_id = addr
         else:
             raise RuntimeError("enter valid ip or net id")
+        # Attempt to ensure a route to the PLC exists. ``add_route_to_plc``
+        # fails if the route already exists, so ignore such errors. If the ADS
+        # router cannot be started at all we raise a clear error explaining the
+        # issue to the user.
+        try:
+            pyads.open_port()
+            try:
+                pyads.add_route_to_plc(net_id, ip)
+            except pyads.ADSError:
+                pass
+        except pyads.ADSError as err:
+            raise RuntimeError("failed to open port on local ADS router") from err
+        finally:
+            try:
+                pyads.close_port()
+            except pyads.ADSError:
+                pass
+
         # Beckhoff PLCs typically expose the first runtime via ADS port 851.
         # Pass the calculated AMS Net ID, default ADS port, and IP address
         # separately; otherwise the string IP would be interpreted as the
