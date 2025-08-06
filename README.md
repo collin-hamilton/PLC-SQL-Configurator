@@ -36,6 +36,8 @@ directory to the dll search path and points `TWINCAT3DIR` there so the bundled
 ADS router can start. if the route to the plc has not been configured the editor
 will attempt to add one automatically when you connect, using the
 `PYADS_USERNAME` and `PYADS_PASSWORD` environment variables if they are set.
+automatic route creation is not supported on windows, so routes must be
+configured using the twincat router service beforehand.
 
 ## running the tag browser
 
