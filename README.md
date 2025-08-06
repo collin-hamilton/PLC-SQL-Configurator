@@ -30,6 +30,10 @@ all dependencies can be installed using `pip install -r requirements.txt` if a
 requirements file is provided. otherwise each package may be installed
 individually.
 
+on windows hosts without a full twincat installation copy `TcAdsDll.dll` into a
+`dependencies` folder beside these scripts. the beckhoff tag editor adds this
+directory to the dll search path before importing `pyads`.
+
 ## running the tag browser
 
 execute `python plc_tag_browser.py`. the window allows entering the ip address of

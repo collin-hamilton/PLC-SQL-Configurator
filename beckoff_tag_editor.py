@@ -7,6 +7,9 @@ style of the other scripts in this repository."""
 from __future__ import annotations
 
 import ast
+import os
+import sys
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtWidgets import (
@@ -20,6 +23,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
 )
+
+if sys.platform.startswith("win"):
+    deps = Path(__file__).resolve().parent / "dependencies"
+    if deps.exists():
+        os.add_dll_directory(str(deps))
+        os.environ.pop("TWINCAT3DIR", None)
 
 import pyads
 
