@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (
 from pycomm3 import LogixDriver
 
 # path to the json configuration used to store plc ip and selected tags
-CONFIG_FILE = "config.json"
+# construct an absolute path so the tool can be run from any directory
+CONFIG_FILE = os.path.join(os.path.dirname(__file__), "config.json")
 # dictionary of tag definitions keyed by tag name
 TAG_DEFS = {}
 # dictionary used to maintain the order that tags were received from the plc
