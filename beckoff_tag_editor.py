@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -86,14 +87,21 @@ class TagEditor(QWidget):
         else:
             raise RuntimeError("enter valid ip or net id")
         # Attempt to ensure a route to the PLC exists. ``add_route_to_plc``
-        # fails if the route already exists, so ignore such errors. If the ADS
-        # router cannot be started at all we raise a clear error explaining the
-        # issue to the user.
+        # requires credentials for the PLC; if they are unavailable or the
+        # route already exists we ignore the resulting errors. If the ADS router
+        # cannot be started at all we raise a clear message for the user.
         try:
             pyads.open_port()
             try:
-                pyads.add_route_to_plc(net_id, ip)
-            except pyads.ADSError:
+                local = pyads.get_local_address()
+                pyads.add_route_to_plc(
+                    str(local.netid) if local else "",
+                    socket.gethostname(),
+                    ip,
+                    os.getenv("PYADS_USERNAME", ""),
+                    os.getenv("PYADS_PASSWORD", ""),
+                )
+            except (pyads.ADSError, OSError, TypeError):
                 pass
         except pyads.ADSError as err:
             raise RuntimeError("failed to open port on local ADS router") from err
