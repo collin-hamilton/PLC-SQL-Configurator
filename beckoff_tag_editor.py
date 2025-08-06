@@ -74,7 +74,12 @@ class TagEditor(QWidget):
             net_id = addr
         else:
             raise RuntimeError("enter valid ip or net id")
-        return pyads.Connection(net_id, ip)
+        # Beckhoff PLCs typically expose the first runtime via ADS port 851.
+        # Pass the calculated AMS Net ID, default ADS port, and IP address
+        # separately; otherwise the string IP would be interpreted as the
+        # integer port and raise ``TypeError: 'str' object cannot be
+        # interpreted as an integer``.
+        return pyads.Connection(net_id, pyads.PORT_TC3PLC1, ip)
 
     def browse_tags(self) -> None:
         try:
