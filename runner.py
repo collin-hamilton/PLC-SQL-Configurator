@@ -49,7 +49,8 @@ from pycomm3 import LogixDriver
 import pyodbc
 
 # path to the json configuration file shared with the browser utility
-CONFIG_FILE = "config.json"
+# use an absolute path so the application can be launched from any directory
+CONFIG_FILE = os.path.join(os.path.dirname(__file__), "config.json")
 # last tag definitions loaded from the plc
 TAG_DEFS = {}
 # mapping used to keep tags in their original order
