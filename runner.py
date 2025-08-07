@@ -604,9 +604,12 @@ class MainWindow(QWidget):
                         self._idle_last,
                         downtime,
                     )
+                    cur.connection.commit()
                     self.idle_log_msg(
                         f"Logged idle UID={self._idle_uid} reason={self._idle_reason} downtime={downtime}"
                     )
+                    plc.write(("Auto898.Python_Signal.5", 1))
+                    self.idle_log_msg("Raised Auto898.Python_Signal.5")
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed writing idle log: {e}")
                     self.idle_log_msg(f"Failed writing idle log: {e}")

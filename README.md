@@ -109,6 +109,8 @@ the idle checker follows a fixed sequence driven by `Auto898` tags:
    `Auto898.Down_String` value.
 4. once `Auto898.Python_Signal.9` is raised, write the stored uid, names, idle
    reason and `Auto898.Down_Timer` value to `dbo.Operation_Idle_Log`.
+5. after the sql insert completes, raise `Auto898.Python_Signal.5` to signal
+   completion.
 
 each of these transitions is noted in the idle log window so the process can be
 followed in real time. the previous configurable idle system has been removed;
