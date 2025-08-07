@@ -492,7 +492,19 @@ class MainWindow(QWidget):
                 self.log_msg(f"Failed reading Auto898.Python_Signal.1: {e}")
                 return
             if res and res.value:
-                # Fetch responder UID and populate name/type tags
+                self._idle_phase = 1
+
+        # Step 2 - wait for Python_Signal.2 then fetch operator info
+        elif self._idle_phase == 1:
+            if 2 not in self._idle_logged:
+                self.idle_log_msg("Waiting for Auto898.Python_Signal.2")
+                self._idle_logged.add(2)
+            try:
+                res2 = plc.read("Auto898.Python_Signal.2")
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed reading Auto898.Python_Signal.2: {e}")
+                return
+            if res2 and res2.value:
                 try:
                     uid_res = plc.read("Auto898.Responder_UID")
                     self._idle_uid = int(uid_res.value) if uid_res and uid_res.value else 0
@@ -519,10 +531,10 @@ class MainWindow(QWidget):
                     self._idle_phase = 0
                     self._idle_logged.clear()
                     return
-                self._idle_phase = 1
+                self._idle_phase = 2
 
-        # Step 2 - wait for acknowledgement from the PLC
-        elif self._idle_phase == 1:
+        # Step 3 - wait for acknowledgement from the PLC
+        elif self._idle_phase == 2:
             if 6 not in self._idle_logged:
                 self.idle_log_msg("Waiting for Auto898.Python_Signal.6")
                 self._idle_logged.add(6)
@@ -533,10 +545,10 @@ class MainWindow(QWidget):
                 return
             if res6 and res6.value:
                 self.idle_log_msg("PLC acknowledged employee data")
-                self._idle_phase = 2
+                self._idle_phase = 3
 
-        # Step 3 - capture down reason or string when signaled
-        elif self._idle_phase == 2:
+        # Step 4 - capture down reason or string when signaled
+        elif self._idle_phase == 3:
             if 3 not in self._idle_logged:
                 self.idle_log_msg(
                     "Waiting for down reason/string on Auto898.Python_Signal.3/4"
@@ -556,7 +568,7 @@ class MainWindow(QWidget):
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed reading Auto898.Down_Reason: {e}")
                     self.idle_log_msg(f"Failed reading Auto898.Down_Reason: {e}")
-                self._idle_phase = 3
+                self._idle_phase = 4
             elif res4 and res4.value:
                 try:
                     r = plc.read("Auto898.Down_String")
@@ -565,10 +577,10 @@ class MainWindow(QWidget):
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed reading Auto898.Down_String: {e}")
                     self.idle_log_msg(f"Failed reading Auto898.Down_String: {e}")
-                self._idle_phase = 3
+                self._idle_phase = 4
 
-        # Step 4 - wait for log trigger and write to SQL
-        elif self._idle_phase == 3:
+        # Step 5 - wait for log trigger and write to SQL
+        elif self._idle_phase == 4:
             if 9 not in self._idle_logged:
                 self.idle_log_msg("Waiting for Auto898.Python_Signal.9")
                 self._idle_logged.add(9)

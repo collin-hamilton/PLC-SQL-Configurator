@@ -99,8 +99,9 @@ machine. the format resembles the following:
 the idle checker follows a fixed sequence driven by `Auto898` tags:
 
 1. wait for `Auto898.Python_Signal.1` to request operator information.
-2. read `Auto898.Responder_UID`, look up the employee in `dbo.Employee_List` and
-   write the results to `Auto898.Employee_First`, `Auto898.Employee_Last` and
+2. when `Auto898.Python_Signal.2` goes high, read `Auto898.Responder_UID`, look
+   up the employee in `dbo.Employee_List` and write the results to
+   `Auto898.Employee_First`, `Auto898.Employee_Last` and
    `Auto898.Employee_Type`. the script then waits for
    `Auto898.Python_Signal.6` to confirm that the plc accepted the data.
 3. monitor `Auto898.Python_Signal.3` and `Auto898.Python_Signal.4`. when either
