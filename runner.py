@@ -30,7 +30,6 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, time as dt_time
 
 # hide console window on Windows to avoid stray cmd window
@@ -82,20 +81,6 @@ def load_config():
     cfg.setdefault("plc_ip", "")
     cfg.setdefault("machines", DEFAULT_MACHINES.copy())
     cfg.setdefault("machine_tags", {m: [] for m in cfg["machines"]})
-    cfg.setdefault("idle_configs", {})
-    if not cfg["idle_configs"] and (
-        cfg.get("idle_watch_tags")
-        or cfg.get("idle_flag_tag")
-        or cfg.get("idle_reason_tag")
-    ):
-        cfg["idle_configs"]["default"] = {
-            "watch_tags": cfg.get("idle_watch_tags", []),
-            "flag_tag": cfg.get("idle_flag_tag", ""),
-            "reason_tag": cfg.get("idle_reason_tag", ""),
-        }
-    cfg.pop("idle_watch_tags", None)
-    cfg.pop("idle_flag_tag", None)
-    cfg.pop("idle_reason_tag", None)
     return cfg
 
 
@@ -169,19 +154,6 @@ class FieldDialog(QDialog):
     def selected(self) -> list[str]:
         # return a list of field names that the user chose
         return [c.text() for c in self._checks if c.isChecked()]
-
-
-@dataclass
-class IdleState:
-    values: dict[str, object] = field(default_factory=dict)
-    last_change: float = field(default_factory=time.time)
-    flagged: bool = False
-    start: float = 0.0
-    badge: int = 0
-    initial_badge: int = 0
-    last_reason: int = 0
-
-
 class MainWindow(QWidget):
     """primary gui window used during runtime."""
 
@@ -203,10 +175,14 @@ class MainWindow(QWidget):
         self.log_signal.connect(self._append_log)
         self.idle_log_signal.connect(self._append_idle_log)
 
-        # state used for idle monitoring
-        self._idle_states: dict[str, IdleState] = {
-            name: IdleState() for name in self.cfg.get("idle_configs", {})
-        }
+        # state used for the idle checker workflow
+        self._idle_phase = 0  # current step in the sequence
+        self._idle_logged: set[int] = set()  # tracks which "listening" messages were shown
+        self._idle_uid = 0
+        self._idle_first = ""
+        self._idle_last = ""
+        self._idle_reason = ""
+        self._idle_type = 0
 
         layout = QVBoxLayout(self)
 
@@ -344,15 +320,6 @@ class MainWindow(QWidget):
         # fill gui fields from configuration on startup
         self.ip_edit.setText(self.cfg.get("plc_ip", ""))
         self.load_machine_tags()
-        for name, icfg in self.cfg.get("idle_configs", {}).items():
-            self.idle_log_msg(
-                "Loaded idle config {}:\nTag Monitoring= {}\nPLC Trigger Tag= {}\nIdle Reason Tag= {}".format(
-                    name,
-                    icfg.get("watch_tags", []),
-                    icfg.get("flag_tag", ""),
-                    icfg.get("reason_tag", ""),
-                )
-            )
 
     def save_to_cfg(self) -> None:
         # store current gui state in the config file
@@ -513,129 +480,131 @@ class MainWindow(QWidget):
             yield base, value
 
     def _handle_idle(self, plc: LogixDriver, cur) -> None:
-        """monitor configured tags and log idle reasons for each machine."""
-        configs = self.cfg.get("idle_configs", {})
-        if not configs:
-            return
-
-        now = time.time()
-        for name, cfg in configs.items():
-            watch = cfg.get("watch_tags", [])
-            flag_tag = cfg.get("flag_tag")
-            reason_tag = cfg.get("reason_tag")
-            if not watch or not flag_tag or not reason_tag:
-                continue
-            state = self._idle_states.setdefault(name, IdleState())
-            changed = False
-            for tag in watch:
-                try:
-                    res = plc.read(tag)
-                except Exception as e:  # pragma: no cover - network
-                    self.log_msg(f"Failed reading {tag}: {e}")
-                    self.idle_log_msg(f"[{name}] Failed reading {tag}: {e}")
-                    changed = True
-                    continue
-                val = res.value if res else None
-                if state.values.get(tag) != val:
-                    changed = True
-                    state.values[tag] = val
-                    self.idle_log_msg(f"[{name}] {tag} changed to {val}")
-
-            if changed:
-                state.last_change = now
-                if state.flagged:
-                    try:
-                        plc.write((flag_tag, False))
-                        self.idle_log_msg(f"[{name}] Wrote {flag_tag}: False")
-                    except Exception as e:  # pragma: no cover - network
-                        self.log_msg(f"Failed writing {flag_tag}: {e}")
-                        self.idle_log_msg(f"[{name}] Failed writing {flag_tag}: {e}")
-                    state.flagged = False
-                    state.badge = 0
-                    state.initial_badge = 0
-                    state.last_reason = 0
-                continue
-            if not state.flagged and now - state.last_change >= 1 * 5:
-                try:
-                    plc.write((flag_tag, True))
-                    self.idle_log_msg(f"[{name}] Wrote {flag_tag}: True")
-                except Exception as e:  # pragma: no cover - network
-                    self.log_msg(f"Failed writing {flag_tag}: {e}")
-                    self.idle_log_msg(f"[{name}] Failed writing {flag_tag}: {e}")
-                else:
-                    state.flagged = True
-                    state.start = state.last_change
-                    state.badge = 0
-                    state.last_reason = 0
-                    try:
-                        badge_res = plc.read("Active_BadgeID")
-                        state.initial_badge = (
-                            int(badge_res.value)
-                            if badge_res and badge_res.value
-                            else 0
-                        )
-                        self.idle_log_msg(
-                            f"[{name}] Initial badge value: {state.initial_badge}"
-                        )
-                    except Exception as e:  # pragma: no cover - network
-                        self.idle_log_msg(f"[{name}] Failed reading Active_BadgeID: {e}")
-                        state.initial_badge = 0
-                    self.log_msg(f"Idle detected for {name} - set {flag_tag} true")
-                    self.idle_log_msg(f"[{name}] Idle detected - flag set")
-            if not state.flagged:
-                continue
-            if not state.badge:
-                try:
-                    badge_res = plc.read("Active_BadgeID")
-                    badge_val = int(badge_res.value) if badge_res and badge_res.value else 0
-                    self.idle_log_msg(f"[{name}] Read Active_BadgeID: {badge_val}")
-                except Exception as e:  # pragma: no cover - network
-                    self.log_msg(f"Failed reading Active_BadgeID: {e}")
-                    self.idle_log_msg(f"[{name}] Failed reading Active_BadgeID: {e}")
-                    continue
-                if badge_val and badge_val != state.initial_badge:
-                    state.badge = badge_val
-                    self.idle_log_msg(f"[{name}] Captured badge {badge_val}")
-                else:
-                    continue
+        """Implement the Auto898 idle checker workflow."""
+        # Step 1 - wait for Python_Signal.1 to request operator lookup
+        if self._idle_phase == 0:
+            if 1 not in self._idle_logged:
+                self.idle_log_msg("Listening for Auto898.Python_Signal.1")
+                self._idle_logged.add(1)
             try:
-                res = plc.read(reason_tag)
-                reason_val = res.value if res else None
-                self.idle_log_msg(f"[{name}] Read {reason_tag}: {reason_val}")
+                res = plc.read("Auto898.Python_Signal.1")
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading {reason_tag}: {e}")
-                self.idle_log_msg(f"[{name}] Failed reading {reason_tag}: {e}")
-                continue
-            if reason_val in (0, None) or reason_val == state.last_reason:
-                continue
+                self.log_msg(f"Failed reading Auto898.Python_Signal.1: {e}")
+                return
+            if res and res.value:
+                # Fetch responder UID and populate name/type tags
+                try:
+                    uid_res = plc.read("Auto898.Responder_UID")
+                    self._idle_uid = int(uid_res.value) if uid_res and uid_res.value else 0
+                    row = cur.execute(
+                        "SELECT First, Last, [Employee Type] FROM dbo.Employee_List WHERE UID = ?",
+                        self._idle_uid,
+                    ).fetchone()
+                    if row:
+                        self._idle_first, self._idle_last, self._idle_type = row
+                    else:
+                        self._idle_first = self._idle_last = ""
+                        self._idle_type = 0
+                    plc.write(
+                        ("Auto898.Employee_First", self._idle_first),
+                        ("Auto898.Employee_Last", self._idle_last),
+                        ("Auto898.Employee_Type", int(self._idle_type)),
+                    )
+                    self.idle_log_msg(
+                        f"Sent employee data for UID {self._idle_uid}"
+                    )
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed processing employee info: {e}")
+                    self.idle_log_msg(f"Failed processing employee info: {e}")
+                    self._idle_phase = 0
+                    self._idle_logged.clear()
+                    return
+                self._idle_phase = 1
 
-            downtime = int((now - state.start) / 60)
+        # Step 2 - wait for acknowledgement from the PLC
+        elif self._idle_phase == 1:
+            if 6 not in self._idle_logged:
+                self.idle_log_msg("Waiting for Auto898.Python_Signal.6")
+                self._idle_logged.add(6)
             try:
-                cur.execute(
-                    (
-                        "INSERT INTO Operation_Idle_Log "
-                        "(BadgeID, IdleReason, Downtime) VALUES (?, ?, ?)"
-                    ),
-                    state.badge,
-                    int(reason_val),
-                    downtime,
-                )
-                plc.write((flag_tag, False))
-                self.log_msg(
-                    f"Logged idle reason {reason_val} for badge {state.badge} ({name})"
-                )
+                res6 = plc.read("Auto898.Python_Signal.6")
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed reading Auto898.Python_Signal.6: {e}")
+                return
+            if res6 and res6.value:
+                self.idle_log_msg("PLC acknowledged employee data")
+                self._idle_phase = 2
+
+        # Step 3 - capture down reason or string when signaled
+        elif self._idle_phase == 2:
+            if 3 not in self._idle_logged:
                 self.idle_log_msg(
-                    f"[{name}] Wrote idle log badge={state.badge} reason={reason_val} downtime={downtime}"
+                    "Waiting for down reason/string on Auto898.Python_Signal.3/4"
                 )
+                self._idle_logged.add(3)
+            try:
+                res3 = plc.read("Auto898.Python_Signal.3")
+                res4 = plc.read("Auto898.Python_Signal.4")
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed logging idle reason: {e}")
-                self.idle_log_msg(f"[{name}] Failed logging idle reason: {e}")
-            else:
-                state.flagged = False
-                state.last_reason = int(reason_val)
-                state.badge = 0
-                state.initial_badge = 0
-                state.last_change = now
+                self.log_msg(f"Failed reading down signals: {e}")
+                return
+            if res3 and res3.value:
+                try:
+                    r = plc.read("Auto898.Down_Reason")
+                    self._idle_reason = str(r.value) if r and r.value is not None else ""
+                    self.idle_log_msg(f"Captured Down_Reason {self._idle_reason}")
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed reading Auto898.Down_Reason: {e}")
+                    self.idle_log_msg(f"Failed reading Auto898.Down_Reason: {e}")
+                self._idle_phase = 3
+            elif res4 and res4.value:
+                try:
+                    r = plc.read("Auto898.Down_String")
+                    self._idle_reason = str(r.value) if r and r.value is not None else ""
+                    self.idle_log_msg(f"Captured Down_String {self._idle_reason}")
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed reading Auto898.Down_String: {e}")
+                    self.idle_log_msg(f"Failed reading Auto898.Down_String: {e}")
+                self._idle_phase = 3
+
+        # Step 4 - wait for log trigger and write to SQL
+        elif self._idle_phase == 3:
+            if 9 not in self._idle_logged:
+                self.idle_log_msg("Waiting for Auto898.Python_Signal.9")
+                self._idle_logged.add(9)
+            try:
+                res9 = plc.read("Auto898.Python_Signal.9")
+            except Exception as e:  # pragma: no cover - network
+                self.log_msg(f"Failed reading Auto898.Python_Signal.9: {e}")
+                return
+            if res9 and res9.value:
+                try:
+                    timer = plc.read("Auto898.Down_Timer")
+                    downtime = int(timer.value) if timer and timer.value is not None else 0
+                    cur.execute(
+                        (
+                            "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime) "
+                            "VALUES (?, ?, ?, ?, ?)"
+                        ),
+                        self._idle_uid,
+                        self._idle_reason,
+                        self._idle_first,
+                        self._idle_last,
+                        downtime,
+                    )
+                    self.idle_log_msg(
+                        f"Logged idle UID={self._idle_uid} reason={self._idle_reason} downtime={downtime}"
+                    )
+                except Exception as e:  # pragma: no cover - network
+                    self.log_msg(f"Failed writing idle log: {e}")
+                    self.idle_log_msg(f"Failed writing idle log: {e}")
+                self._idle_phase = 0
+                self._idle_logged.clear()
+                self._idle_uid = 0
+                self._idle_first = ""
+                self._idle_last = ""
+                self._idle_reason = ""
+                self._idle_type = 0
 
     def start(self):
         # spawn the worker thread that polls the plc
