@@ -93,16 +93,15 @@ class TagEditor(QWidget):
         try:
             pyads.open_port()
             try:
-                if not sys.platform.startswith("win"):
-                    local = pyads.get_local_address()
-                    pyads.add_route_to_plc(
-                        str(local.netid) if local else "",
-                        socket.gethostname(),
-                        ip,
-                        os.getenv("PYADS_USERNAME", ""),
-                        os.getenv("PYADS_PASSWORD", ""),
-                    )
-            except (pyads.ADSError, OSError, TypeError, RuntimeError):
+                local = pyads.get_local_address()
+                pyads.add_route_to_plc(
+                    str(local.netid) if local else "",
+                    socket.gethostname(),
+                    ip,
+                    os.getenv("PYADS_USERNAME", ""),
+                    os.getenv("PYADS_PASSWORD", ""),
+                )
+            except (pyads.ADSError, OSError, TypeError):
                 pass
         except pyads.ADSError as err:
             raise RuntimeError("failed to open port on local ADS router") from err
