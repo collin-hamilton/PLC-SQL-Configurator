@@ -1,7 +1,7 @@
-"""simple tag browser and editor using pyside6.
+"""Simple tag browser and editor for Allen-Bradley Logix PLCs.
 
-allows the user to connect to a logix plc, browse available tags and view or
-modify their values. the interface is intentionally minimal and mirrors the
+Allows the user to connect to a Logix PLC, browse available tags and view or
+modify their values. The interface is intentionally minimal and mirrors the
 style of the other scripts in this repository."""
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class TagEditor(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("PLC Tag Browser")
+        self.setWindowTitle("AB PLC Tag Browser")
 
         # ip entry and browse button
         self.ip_edit = QLineEdit()
