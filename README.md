@@ -108,7 +108,8 @@ the idle checker follows a fixed sequence driven by `Auto898` tags:
    bit goes high, capture the matching `Auto898.Down_Reason` or
    `Auto898.Down_String` value.
 4. once `Auto898.Python_Signal.9` is raised, write the stored uid, names, idle
-   reason and `Auto898.Down_Timer` value to `dbo.Operation_Idle_Log`.
+   reason and the `Auto898.Down_Timer` value (use the timer's `ACC` field if it
+   is a `TIMER` structure) to `dbo.Operation_Idle_Log`.
 5. after the sql insert completes, raise `Auto898.Python_Signal.5` to signal
    completion.
 

@@ -592,7 +592,14 @@ class MainWindow(QWidget):
             if res9 and res9.value:
                 try:
                     timer = plc.read("Auto898.Down_Timer")
-                    downtime = int(timer.value) if timer and timer.value is not None else 0
+                    if timer and timer.value is not None:
+                        tval = timer.value
+                        if isinstance(tval, dict):
+                            # Timer structures may return a dict of fields; prefer ACC
+                            tval = tval.get("ACC", next(iter(tval.values()), 0))
+                        downtime = int(tval)
+                    else:
+                        downtime = 0
                     cur.execute(
                         (
                             "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime) "
