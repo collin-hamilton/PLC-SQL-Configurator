@@ -96,35 +96,26 @@ machine. the format resembles the following:
 
 ### idle monitoring
 
-the dashboard can optionally watch sets of tags for inactivity on multiple
-machines. each configured machine lists tags to watch, a flag tag that is set
-true when those tags stay unchanged for five minutes, and a reason tag for
-operators to enter the idle code. after the flag is set, the script waits for
-`Active_BadgeID` to change and for the reason tag to become nonzero. the badge
-id, reason and idle duration in minutes are then written to the
-`Operation_Idle_Log` table and the flag tag is reset to false. configure the
-feature by adding an `idle_configs` mapping to `config.json`:
+the idle checker follows a fixed sequence driven by `Auto898` tags:
 
-```json
-{
-    "idle_configs": {
-        "489": {
-            "watch_tags": ["tag_a", "tag_b"],
-            "flag_tag": "Idle_Flag_489",
-            "reason_tag": "Idle_Reason_489"
-        },
-        "499": {
-            "watch_tags": ["other_tag"],
-            "flag_tag": "Idle_Flag_499",
-            "reason_tag": "Idle_Reason_499"
-        }
-    }
-}
-```
+1. wait for `Auto898.Python_Signal.1` to request operator information.
+2. when `Auto898.Python_Signal.2` goes high, read `Auto898.Responder_UID`, look
+   up the employee in `dbo.Employee_List` and write the results to
+   `Auto898.Employee_First`, `Auto898.Employee_Last` and
+   `Auto898.Employee_Type`. the script then waits for
+   `Auto898.Python_Signal.6` to confirm that the plc accepted the data.
+3. monitor `Auto898.Python_Signal.3` and `Auto898.Python_Signal.4`. when either
+   bit goes high, capture the matching `Auto898.Down_Reason` or
+   `Auto898.Down_String` value.
+4. once `Auto898.Python_Signal.9` is raised, write the stored uid, names, idle
+   reason and the `Auto898.Down_Timer` value (use the timer's `ACC` field if it
+   is a `TIMER` structure) to `dbo.Operation_Idle_Log`.
+5. after the sql insert completes, raise `Auto898.Python_Signal.5` to signal
+   completion.
 
-`Active_BadgeID` is read automatically and does not need to be configured. an
-additional log pane beneath the main log shows the loaded idle configuration for
-each machine at startup and reports each idle-related read and write.
+each of these transitions is noted in the idle log window so the process can be
+followed in real time. the previous configurable idle system has been removed;
+the workflow always uses the `Auto898` tags listed above.
 
 ## testing connectivity
 
