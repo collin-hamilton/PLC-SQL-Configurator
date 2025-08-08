@@ -1,9 +1,3 @@
-"""Simple tag browser and editor for Allen-Bradley Logix PLCs.
-
-Allows the user to connect to a Logix PLC, browse available tags and view or
-modify their values. The interface is intentionally minimal and mirrors the
-style of the other scripts in this repository."""
-
 from __future__ import annotations
 
 import ast

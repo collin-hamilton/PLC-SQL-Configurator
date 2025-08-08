@@ -1,9 +1,3 @@
-"""Simple tag browser and editor for Beckhoff PLCs using pyads.
-
-Allows the user to connect to a Beckhoff PLC, browse available symbols and view
-or modify their values. The interface is intentionally minimal and mirrors the
-style of the other scripts in this repository."""
-
 from __future__ import annotations
 
 import ast

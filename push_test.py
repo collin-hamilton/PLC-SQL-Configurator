@@ -1,5 +1,3 @@
-"""simple script for manually verifying plc read and write operations."""
-
 from pycomm3 import LogixDriver, CommError
 
 # network address of the plc including slot

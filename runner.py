@@ -1,9 +1,3 @@
-"""plc runner application implemented using pyside6.
-
-this program provides a dashboard for reading tags from a logix plc and
-storing them in a sql database. it also allows configuring which machines and
-tags are monitored. the interface is built with pyside6."""
-
 from PySide6 import QtCore, QtGui
 from PySide6.QtWidgets import (
     QApplication,
@@ -170,7 +164,7 @@ class MainWindow(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("PLC Dashboard")
+        self.setWindowTitle("PLC Connection Utility")
 
         # internal state used during runs
         self.cfg = load_config()
@@ -681,7 +675,7 @@ class MainWindow(QWidget):
         self._idle_reason = ""
         self._idle_type = 0
         self.idle_log_msg(
-            f"Reset idle logger; listening for {idle_tag('Python_Signal.1')}"
+            f"Reset idle logger"
         )
 
     def loop(self):
