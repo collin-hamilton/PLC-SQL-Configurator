@@ -96,26 +96,28 @@ machine. the format resembles the following:
 
 ### idle monitoring
 
-the idle checker follows a fixed sequence driven by `Auto898` tags:
+the idle checker follows a fixed sequence driven by the `IDLE_ROOT_TAG`
+namespace (default `Auto898`):
 
-1. wait for `Auto898.Python_Signal.1` to request operator information.
-2. when `Auto898.Python_Signal.2` goes high, read `Auto898.Responder_UID`, look
-   up the employee in `dbo.Employee_List` and write the results to
-   `Auto898.Employee_First`, `Auto898.Employee_Last` and
-   `Auto898.Employee_Type`. the script then waits for
-   `Auto898.Python_Signal.6` to confirm that the plc accepted the data.
-3. monitor `Auto898.Python_Signal.3` and `Auto898.Python_Signal.4`. when either
-   bit goes high, capture the matching `Auto898.Down_Reason` or
-   `Auto898.Down_String` value.
-4. once `Auto898.Python_Signal.9` is raised, write the stored uid, names, idle
-   reason and the `Auto898.Down_Timer` value (use the timer's `ACC` field if it
-   is a `TIMER` structure) to `dbo.Operation_Idle_Log`.
-5. after the sql insert completes, raise `Auto898.Python_Signal.5` to signal
+1. wait for `{tag}.Python_Signal.1` to request operator information.
+2. when `{tag}.Python_Signal.2` goes high, read `{tag}.Responder_UID`, look up
+   the employee in `dbo.Employee_List` and write the results to
+   `{tag}.Employee_First`, `{tag}.Employee_Last` and `{tag}.Employee_Type`. the
+   script then waits for `{tag}.Python_Signal.6` to confirm that the plc accepted
+   the data.
+3. monitor `{tag}.Python_Signal.3` and `{tag}.Python_Signal.4`. when either bit
+   goes high, capture the matching `{tag}.Down_Reason` or `{tag}.Down_String`
+   value.
+4. once `{tag}.Python_Signal.9` is raised, write the stored uid, names, idle
+   reason, the `{tag}.Down_Timer` value (use the timer's `ACC` field if it is
+   a `TIMER` structure) and the tag root to `dbo.Operation_Idle_Log`. the
+   table's `Timestamp` column is populated automatically by SQL Server.
+5. after the sql insert completes, raise `{tag}.Python_Signal.5` to signal
    completion.
 
 each of these transitions is noted in the idle log window so the process can be
 followed in real time. the previous configurable idle system has been removed;
-the workflow always uses the `Auto898` tags listed above.
+the workflow always uses the tag names under `IDLE_ROOT_TAG`.
 
 ## testing connectivity
 
