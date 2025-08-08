@@ -71,6 +71,14 @@ RUN_END = dt_time(22, 30)
 # monday is 0 and sunday is 6; the factory runs monday through saturday
 RUN_DAYS = set(range(6))
 
+# base tag used for the idle logging workflow
+IDLE_ROOT_TAG = "Auto898"
+
+
+def idle_tag(subtag: str) -> str:
+    """Return the fully qualified idle tag name."""
+    return f"{IDLE_ROOT_TAG}.{subtag}"
+
 
 def load_config():
     """read configuration values from disk or initialize defaults."""
@@ -484,16 +492,16 @@ class MainWindow(QWidget):
             yield base, value
 
     def _handle_idle(self, plc: LogixDriver, cur) -> None:
-        """Implement the Auto898 idle checker workflow."""
+        """Implement the idle checker workflow for IDLE_ROOT_TAG."""
         # Step 1 - wait for Python_Signal.1 to request operator lookup
         if self._idle_phase == 0:
             if 1 not in self._idle_logged:
-                self.idle_log_msg("Listening for Auto898.Python_Signal.1")
+                self.idle_log_msg(f"Listening for {idle_tag('Python_Signal.1')}")
                 self._idle_logged.add(1)
             try:
-                res = plc.read("Auto898.Python_Signal.1")
+                res = plc.read(idle_tag("Python_Signal.1"))
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading Auto898.Python_Signal.1: {e}")
+                self.log_msg(f"Failed reading {idle_tag('Python_Signal.1')}: {e}")
                 return
             if res and res.value:
                 self._idle_phase = 1
@@ -501,16 +509,16 @@ class MainWindow(QWidget):
         # Step 2 - wait for Python_Signal.2 then fetch operator info
         elif self._idle_phase == 1:
             if 2 not in self._idle_logged:
-                self.idle_log_msg("Waiting for Auto898.Python_Signal.2")
+                self.idle_log_msg(f"Waiting for {idle_tag('Python_Signal.2')}")
                 self._idle_logged.add(2)
             try:
-                res2 = plc.read("Auto898.Python_Signal.2")
+                res2 = plc.read(idle_tag("Python_Signal.2"))
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading Auto898.Python_Signal.2: {e}")
+                self.log_msg(f"Failed reading {idle_tag('Python_Signal.2')}: {e}")
                 return
             if res2 and res2.value:
                 try:
-                    uid_res = plc.read("Auto898.Responder_UID")
+                    uid_res = plc.read(idle_tag("Responder_UID"))
                     self._idle_uid = int(uid_res.value) if uid_res and uid_res.value else 0
                     row = cur.execute(
                         "SELECT First, Last, [Employee Type] FROM dbo.Employee_List WHERE UID = ?",
@@ -528,9 +536,9 @@ class MainWindow(QWidget):
                             f"Employee UID {self._idle_uid} not found in SQL table"
                         )
                     plc.write(
-                        ("Auto898.Employee_First", self._idle_first or ""),
-                        ("Auto898.Employee_Last", self._idle_last or ""),
-                        ("Auto898.Employee_Type", int(self._idle_type or 0)),
+                        (idle_tag("Employee_First"), self._idle_first or ""),
+                        (idle_tag("Employee_Last"), self._idle_last or ""),
+                        (idle_tag("Employee_Type"), int(self._idle_type or 0)),
                     )
                     self.idle_log_msg(
                         f"Sent employee data for UID {self._idle_uid}"
@@ -546,12 +554,12 @@ class MainWindow(QWidget):
         # Step 3 - wait for acknowledgement from the PLC
         elif self._idle_phase == 2:
             if 6 not in self._idle_logged:
-                self.idle_log_msg("Waiting for Auto898.Python_Signal.6")
+                self.idle_log_msg(f"Waiting for {idle_tag('Python_Signal.6')}")
                 self._idle_logged.add(6)
             try:
-                res6 = plc.read("Auto898.Python_Signal.6")
+                res6 = plc.read(idle_tag("Python_Signal.6"))
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading Auto898.Python_Signal.6: {e}")
+                self.log_msg(f"Failed reading {idle_tag('Python_Signal.6')}: {e}")
                 return
             if res6 and res6.value:
                 self.idle_log_msg("PLC acknowledged employee data")
@@ -561,47 +569,47 @@ class MainWindow(QWidget):
         elif self._idle_phase == 3:
             if 3 not in self._idle_logged:
                 self.idle_log_msg(
-                    "Waiting for down reason/string on Auto898.Python_Signal.3/4"
+                    f"Waiting for down reason/string on {idle_tag('Python_Signal.3')}/{idle_tag('Python_Signal.4')}"
                 )
                 self._idle_logged.add(3)
             try:
-                res3 = plc.read("Auto898.Python_Signal.3")
-                res4 = plc.read("Auto898.Python_Signal.4")
+                res3 = plc.read(idle_tag("Python_Signal.3"))
+                res4 = plc.read(idle_tag("Python_Signal.4"))
             except Exception as e:  # pragma: no cover - network
                 self.log_msg(f"Failed reading down signals: {e}")
                 return
             if res3 and res3.value:
                 try:
-                    r = plc.read("Auto898.Down_Reason")
+                    r = plc.read(idle_tag("Down_Reason"))
                     self._idle_reason = str(r.value) if r and r.value is not None else ""
                     self.idle_log_msg(f"Captured Down_Reason {self._idle_reason}")
                 except Exception as e:  # pragma: no cover - network
-                    self.log_msg(f"Failed reading Auto898.Down_Reason: {e}")
-                    self.idle_log_msg(f"Failed reading Auto898.Down_Reason: {e}")
+                    self.log_msg(f"Failed reading {idle_tag('Down_Reason')}: {e}")
+                    self.idle_log_msg(f"Failed reading {idle_tag('Down_Reason')}: {e}")
                 self._idle_phase = 4
             elif res4 and res4.value:
                 try:
-                    r = plc.read("Auto898.Down_String")
+                    r = plc.read(idle_tag("Down_String"))
                     self._idle_reason = str(r.value) if r and r.value is not None else ""
                     self.idle_log_msg(f"Captured Down_String {self._idle_reason}")
                 except Exception as e:  # pragma: no cover - network
-                    self.log_msg(f"Failed reading Auto898.Down_String: {e}")
-                    self.idle_log_msg(f"Failed reading Auto898.Down_String: {e}")
+                    self.log_msg(f"Failed reading {idle_tag('Down_String')}: {e}")
+                    self.idle_log_msg(f"Failed reading {idle_tag('Down_String')}: {e}")
                 self._idle_phase = 4
 
         # Step 5 - wait for log trigger and write to SQL
         elif self._idle_phase == 4:
             if 9 not in self._idle_logged:
-                self.idle_log_msg("Waiting for Auto898.Python_Signal.9")
+                self.idle_log_msg(f"Waiting for {idle_tag('Python_Signal.9')}")
                 self._idle_logged.add(9)
             try:
-                res9 = plc.read("Auto898.Python_Signal.9")
+                res9 = plc.read(idle_tag("Python_Signal.9"))
             except Exception as e:  # pragma: no cover - network
-                self.log_msg(f"Failed reading Auto898.Python_Signal.9: {e}")
+                self.log_msg(f"Failed reading {idle_tag('Python_Signal.9')}: {e}")
                 return
             if res9 and res9.value:
                 try:
-                    timer = plc.read("Auto898.Down_Timer")
+                    timer = plc.read(idle_tag("Down_Timer"))
                     if timer and timer.value is not None:
                         tval = timer.value
                         if isinstance(tval, dict):
@@ -621,14 +629,14 @@ class MainWindow(QWidget):
                         self._idle_last,
                         downtime,
                         datetime.now(),
-                        "Auto898",
+                        IDLE_ROOT_TAG,
                     )
                     cur.connection.commit()
                     self.idle_log_msg(
                         f"Logged idle UID={self._idle_uid} reason={self._idle_reason} downtime={downtime}"
                     )
-                    plc.write(("Auto898.Python_Signal.5", 1))
-                    self.idle_log_msg("Raised Auto898.Python_Signal.5")
+                    plc.write((idle_tag("Python_Signal.5"), 1))
+                    self.idle_log_msg(f"Raised {idle_tag('Python_Signal.5')}")
                 except Exception as e:  # pragma: no cover - network
                     self.log_msg(f"Failed writing idle log: {e}")
                     self.idle_log_msg(f"Failed writing idle log: {e}")
@@ -672,7 +680,9 @@ class MainWindow(QWidget):
         self._idle_last = ""
         self._idle_reason = ""
         self._idle_type = 0
-        self.idle_log_msg("Reset idle logger; listening for Auto898.Python_Signal.1")
+        self.idle_log_msg(
+            f"Reset idle logger; listening for {idle_tag('Python_Signal.1')}"
+        )
 
     def loop(self):
         # worker thread body: read data and push to sql
