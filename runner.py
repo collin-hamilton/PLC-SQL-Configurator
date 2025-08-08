@@ -263,6 +263,10 @@ class MainWindow(QWidget):
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
         btn_row.addWidget(self.stop_btn)
+
+        self.reset_idle_btn = QPushButton("Reset Idle")
+        self.reset_idle_btn.clicked.connect(self.reset_idle_logger)
+        btn_row.addWidget(self.reset_idle_btn)
         layout.addLayout(btn_row)
 
         # text box displaying recent log messages
@@ -515,12 +519,18 @@ class MainWindow(QWidget):
                     if row:
                         self._idle_first, self._idle_last, self._idle_type = row
                     else:
-                        self._idle_first = self._idle_last = ""
-                        self._idle_type = 0
+                        self._idle_first = self._idle_last = None
+                        self._idle_type = None
+                        self.log_msg(
+                            f"Employee UID {self._idle_uid} not found in SQL table"
+                        )
+                        self.idle_log_msg(
+                            f"Employee UID {self._idle_uid} not found in SQL table"
+                        )
                     plc.write(
-                        ("Auto898.Employee_First", self._idle_first),
-                        ("Auto898.Employee_Last", self._idle_last),
-                        ("Auto898.Employee_Type", int(self._idle_type)),
+                        ("Auto898.Employee_First", self._idle_first or ""),
+                        ("Auto898.Employee_Last", self._idle_last or ""),
+                        ("Auto898.Employee_Type", int(self._idle_type or 0)),
                     )
                     self.idle_log_msg(
                         f"Sent employee data for UID {self._idle_uid}"
@@ -602,14 +612,16 @@ class MainWindow(QWidget):
                         downtime = 0
                     cur.execute(
                         (
-                            "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime) "
-                            "VALUES (?, ?, ?, ?, ?)"
+                            "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime, Timestamp, TagName) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)"
                         ),
                         self._idle_uid,
                         self._idle_reason,
                         self._idle_first,
                         self._idle_last,
                         downtime,
+                        datetime.now(),
+                        "Auto898",
                     )
                     cur.connection.commit()
                     self.idle_log_msg(
@@ -650,6 +662,17 @@ class MainWindow(QWidget):
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.log_msg("Stopped")
+
+    def reset_idle_logger(self) -> None:
+        """Reset the idle logging state and listen for Python_Signal.1 again."""
+        self._idle_phase = 0
+        self._idle_logged.clear()
+        self._idle_uid = 0
+        self._idle_first = ""
+        self._idle_last = ""
+        self._idle_reason = ""
+        self._idle_type = 0
+        self.idle_log_msg("Reset idle logger; listening for Auto898.Python_Signal.1")
 
     def loop(self):
         # worker thread body: read data and push to sql
