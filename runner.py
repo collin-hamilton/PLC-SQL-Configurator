@@ -614,15 +614,14 @@ class MainWindow(QWidget):
                         downtime = 0
                     cur.execute(
                         (
-                            "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime, Timestamp, TagName) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?)"
+                            "INSERT INTO dbo.Operation_Idle_Log (BadgeID, IdleReason, First, Last, Downtime, TagName) "
+                            "VALUES (?, ?, ?, ?, ?, ?)"
                         ),
                         self._idle_uid,
                         self._idle_reason,
                         self._idle_first,
                         self._idle_last,
                         downtime,
-                        datetime.now(),
                         IDLE_ROOT_TAG,
                     )
                     cur.connection.commit()
