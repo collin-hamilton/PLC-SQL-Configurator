@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import ast
-from typing import Any
-
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
@@ -16,6 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from pycomm3 import LogixDriver
+
+from plc_sql_core import parse_value, result_value
 
 
 class TagEditor(QWidget):
@@ -79,9 +78,7 @@ class TagEditor(QWidget):
         try:
             with self._connect() as plc:
                 res = plc.read(tag)
-            if res is None:
-                raise RuntimeError("no response")
-            self.value_edit.setText(str(res.value))
+            self.value_edit.setText(str(result_value(res, "read")))
         except Exception as e:
             QMessageBox.critical(self, "read error", str(e))
 
@@ -92,13 +89,10 @@ class TagEditor(QWidget):
         tag = items[0].text()
         raw = self.value_edit.text()
         try:
-            val: Any
-            try:
-                val = ast.literal_eval(raw)
-            except Exception:
-                val = raw
+            val = parse_value(raw)
             with self._connect() as plc:
-                plc.write(tag, val)
+                res = plc.write(tag, val)
+            result_value(res, "write")
             self.read_value()
         except Exception as e:
             QMessageBox.critical(self, "write error", str(e))

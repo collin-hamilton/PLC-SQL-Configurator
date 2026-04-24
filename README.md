@@ -1,13 +1,13 @@
-# plc-sql configurator utility
+# PLC-SQL Configurator Utility
 
-this repository contains a small collection of scripts that work together to
+This repository contains a small collection of scripts that work together to
 collect tag data from a logix plc and store it in a microsoft sql server
 database. the code is intentionally minimal so it can run without extra
 infrastructure. the gui portions are built with pyside6. Allen-Bradley PLC
 communication uses the `pycomm3` library while Beckhoff support relies on
 `pyads`.
 
-## contents
+## Contents
 
 - `plc_tag_browser.py` - gui tool used to browse all tags on a plc and select
   which ones should be monitored.
@@ -17,8 +17,9 @@ communication uses the `pycomm3` library while Beckhoff support relies on
   and continuously writes tag values to sql server.
 - `push_test.py` - simple script for manually reading and writing a single tag;
   useful for verifying connectivity.
+- `plc_sql_core.py` - shared configuration, schedule, parsing and result helpers.
 
-## requirements
+## Requirements
 
 - python 3.10 or newer
 - pyside6
@@ -26,9 +27,11 @@ communication uses the `pycomm3` library while Beckhoff support relies on
 - pyads
 - pyodbc and a suitable odbc driver for sql server
 
-all dependencies can be installed using `pip install -r requirements.txt` if a
-requirements file is provided. otherwise each package may be installed
-individually.
+All dependencies can be installed with:
+
+```sh
+pip install -r requirements.txt
+```
 
 on windows hosts without a full twincat installation copy `TcAdsDll.dll` into a
 `dependencies` folder beside these scripts. the beckhoff tag editor adds this
@@ -37,7 +40,23 @@ ADS router can start. if the route to the plc has not been configured the editor
 will attempt to add one automatically when you connect, using the
 `PYADS_USERNAME` and `PYADS_PASSWORD` environment variables if they are set.
 
-## running the tag browser
+## Configuration
+
+By default, the tools read and write `config.json` beside the scripts. Set
+`PLC_SQL_CONFIG` to use a different file:
+
+```sh
+PLC_SQL_CONFIG=/path/to/config.json python runner.py
+```
+
+The dashboard SQL connection string defaults to the value in `plc_sql_core.py`.
+Set `PLC_SQL_CONNECTION_STRING` to override it without editing source:
+
+```sh
+PLC_SQL_CONNECTION_STRING="DRIVER={ODBC Driver 18 for SQL Server};SERVER=...;" python runner.py
+```
+
+## Running The Tag Browser
 
 execute `python plc_tag_browser.py`. the window allows entering the ip address of
 the target plc. once connected it will list every tag the controller exposes.
@@ -45,7 +64,7 @@ select tags by moving them from the list of available tags to the selected list.
 structured tags can be expanded so that only specific fields are tracked. when
 you close the dialog the chosen tags and plc ip are saved to `config.json`.
 
-## running the tag editors
+## Running The Tag Editors
 
 execute `python AB_plc_tag_editor.py` for Allen-Bradley controllers or
 `python beckoff_tag_editor.py` for Beckhoff controllers. once connected, the
@@ -53,13 +72,13 @@ windows list every tag in the controller. selecting a tag reads its current
 value into the text box. enter a new value and press the write button to update
 the tag on the plc.
 
-## running the dashboard
+## Running The Dashboard
 
 launch `python runner.py`. the dashboard loads the same `config.json` created by
 the browser. the window shows the current plc ip and a machine selector. each
 machine can have a different set of tags associated with it. once the run button
 is pressed a background thread begins polling the plc and writing data to the sql
-database defined by `CONNECTION_STRING` inside `runner.py`.
+database defined by `PLC_SQL_CONNECTION_STRING` or the default connection string.
 
 ### runtime schedule
 
@@ -118,13 +137,32 @@ each of these transitions is noted in the idle log window so the process can be
 followed in real time. the previous configurable idle system has been removed;
 the workflow always uses the tag names under `IDLE_ROOT_TAG`.
 
-## testing connectivity
+## Testing Connectivity
 
 `push_test.py` demonstrates how to write a value to one tag and read another in
-return. adjust the constants at the top of the file to point at your hardware
-before running the script. any errors will be printed to the console.
+return. Set these environment variables to point it at your hardware before
+running the script:
 
-## database schema
+```sh
+PLC_TEST_ADDRESS="10.1.5.252/0" \
+PLC_TEST_SEND_TAG="SQL_Order" \
+PLC_TEST_READ_TAG="Active_Order" \
+PLC_TEST_VALUE="1" \
+python push_test.py
+```
+
+Any errors will be printed to the console.
+
+## Running Tests
+
+The included standard-library tests cover shared helper behavior that does not
+require PLC or SQL hardware:
+
+```sh
+python -m unittest discover -s tests
+```
+
+## Database Schema
 
 for reference the sql table used by `runner.py` is assumed to have at least the
 following columns:
@@ -138,7 +176,7 @@ create table PLCData (
 );
 ```
 
-## troubleshooting
+## Troubleshooting
 
 - ensure the odbc connection string in `runner.py` matches your environment.
 - the account running the scripts must have permission to connect to sql server.

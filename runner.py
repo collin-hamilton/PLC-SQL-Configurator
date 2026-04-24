@@ -18,13 +18,12 @@ from PySide6.QtWidgets import (
     QToolButton,
     QFrame,
 )
-import json
 import os
 import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, time as dt_time
+from datetime import datetime
 
 # hide console window on Windows to avoid stray cmd window
 if os.name == "nt":
@@ -41,58 +40,26 @@ if os.name == "nt":
 from pycomm3 import LogixDriver
 import pyodbc
 
+from plc_sql_core import (
+    DEFAULT_MACHINES,
+    IDLE_ROOT_TAG,
+    factory_open,
+    flatten_value,
+    get_config_path,
+    get_connection_string,
+    idle_tag,
+    load_config,
+    save_config,
+)
+
 # path to the json configuration file shared with the browser utility
-CONFIG_FILE = "config.json"
+CONFIG_FILE = get_config_path()
 # last tag definitions loaded from the plc
 TAG_DEFS = {}
 # mapping used to keep tags in their original order
 TAG_ORDER = {}
-# default list of machine numbers shown on first run
-DEFAULT_MACHINES = ["489", "499", "896", "495", "498", "897"]
 # odbc connection string for the sql server database
-CONNECTION_STRING = (
-    "DRIVER={ODBC Driver 18 for SQL Server};"
-    "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
-    "DATABASE=MES_Master;"
-    "Trusted_Connection=yes;"
-    "Encrypt=no;"
-)
-
-# ----- runtime schedule -----
-# times when data collection should be active
-RUN_START = dt_time(6, 30)
-RUN_END = dt_time(22, 30)
-# monday is 0 and sunday is 6; the factory runs monday through saturday
-RUN_DAYS = set(range(6))
-
-# base tag used for the idle logging workflow
-IDLE_ROOT_TAG = "Auto898"
-
-
-def idle_tag(subtag: str) -> str:
-    """Return the fully qualified idle tag name."""
-    return f"{IDLE_ROOT_TAG}.{subtag}"
-
-
-def load_config():
-    """read configuration values from disk or initialize defaults."""
-    cfg = {}
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE) as f:
-            cfg = json.load(f)
-    cfg.setdefault("plc_ip", "")
-    cfg.setdefault("machines", DEFAULT_MACHINES.copy())
-    cfg.setdefault("machine_tags", {m: [] for m in cfg["machines"]})
-    return cfg
-
-
-def save_config(cfg: dict) -> None:
-    """write the current configuration dictionary to disk."""
-    try:
-        with open(CONFIG_FILE, "w") as f:
-            json.dump(cfg, f)
-    except Exception:
-        pass
+CONNECTION_STRING = get_connection_string()
 
 
 def ping(ip):
@@ -108,22 +75,17 @@ def ping(ip):
     if os.name == "nt":
         # prevent a console window from flashing for each ping
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        **kwargs,
-    )
+    try:
+        result = subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            **kwargs,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     return result.returncode == 0
-
-
-def factory_open(now: datetime | None = None) -> bool:
-    """return true when the current time falls inside normal production hours."""
-    now = now or datetime.now()
-    return (
-        now.weekday() in RUN_DAYS
-        and RUN_START <= now.time() <= RUN_END
-    )
 
 
 class FieldDialog(QDialog):
@@ -330,7 +292,10 @@ class MainWindow(QWidget):
     def save_to_cfg(self) -> None:
         # store current gui state in the config file
         self.cfg["plc_ip"] = self.ip_edit.text().strip()
-        save_config(self.cfg)
+        try:
+            save_config(self.cfg)
+        except Exception as exc:
+            self.log_msg(f"Failed to save {CONFIG_FILE}: {exc}")
 
     def update_status(self):
         # called periodically to show connection state
@@ -473,17 +438,7 @@ class MainWindow(QWidget):
 
     def _flatten(self, base: str, value):
         """yield (tag, value) pairs for nested structures."""
-        # dictionaries represent structures; recurse into each field
-        if isinstance(value, dict):
-            for field, val in value.items():
-                yield from self._flatten(f"{base}.{field}", val)
-        elif isinstance(value, (list, tuple)):
-            # lists and tuples represent arrays
-            for idx, val in enumerate(value):
-                yield from self._flatten(f"{base}[{idx}]", val)
-        else:
-            # primitive value
-            yield base, value
+        yield from flatten_value(base, value)
 
     def _handle_idle(self, plc: LogixDriver, cur) -> None:
         """Implement the idle checker workflow for IDLE_ROOT_TAG."""
@@ -646,6 +601,16 @@ class MainWindow(QWidget):
         if self.running:
             return
         self.save_to_cfg()
+        if not self.cfg.get("plc_ip"):
+            QMessageBox.warning(self, "Missing PLC IP", "Please enter PLC IP")
+            return
+        if not CONNECTION_STRING.strip():
+            QMessageBox.warning(
+                self,
+                "Missing SQL connection",
+                "Set PLC_SQL_CONNECTION_STRING before starting",
+            )
+            return
         machine_tags = self.cfg.get("machine_tags", {})
         if not any(machine_tags.values()):
             QMessageBox.warning(self, "No tags", "Configure tags first")

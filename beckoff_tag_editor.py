@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import ast
 import os
 import socket
 import sys
 from pathlib import Path
-from typing import Any
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,6 +26,8 @@ if sys.platform.startswith("win"):
         os.environ.setdefault("TWINCAT3DIR", str(deps))
 
 import pyads
+
+from plc_sql_core import parse_value
 
 
 class TagEditor(QWidget):
@@ -142,11 +142,7 @@ class TagEditor(QWidget):
         tag = items[0].text()
         raw = self.value_edit.text()
         try:
-            val: Any
-            try:
-                val = ast.literal_eval(raw)
-            except Exception:
-                val = raw
+            val = parse_value(raw)
             with self._connect() as plc:
                 sym = plc.get_symbol(tag)
                 sym.write(val)
