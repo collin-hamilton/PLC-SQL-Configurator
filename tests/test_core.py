@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 from dataclasses import dataclass
 from datetime import datetime, time
 
 from plc_sql_core import (
     DEFAULT_MACHINES,
     factory_open,
+    get_connection_string,
     flatten_value,
     load_config,
     normalize_config,
@@ -24,6 +29,12 @@ class FakeResult:
 
 
 class CoreTests(unittest.TestCase):
+    def test_connection_requires_explicit_configuration(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(get_connection_string(), "")
+            os.environ["PLC_SQL_CONNECTION_STRING"] = "DSN=ConfiguredSource;"
+            self.assertEqual(get_connection_string(), "DSN=ConfiguredSource;")
+
     def test_normalize_config_adds_missing_machine_tag_lists(self) -> None:
         cfg = normalize_config({
             "machines": ["489", 499],
@@ -40,15 +51,17 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(cfg["machine_tags"]["777"], ["Tag"])
 
     def test_load_config_returns_defaults_for_missing_file(self) -> None:
-        with self.subTest("missing file"):
-            cfg = load_config("/tmp/plc-sql-configurator-missing-test.json")
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = load_config(Path(directory) / "missing.json")
 
         self.assertEqual(cfg["plc_ip"], "")
         self.assertEqual(cfg["machines"], list(DEFAULT_MACHINES))
         self.assertEqual(set(cfg["machine_tags"]), set(DEFAULT_MACHINES))
 
     def test_save_config_round_trips_normalized_json(self) -> None:
-        path = "/tmp/plc-sql-configurator-test/config.json"
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "config.json"
         save_config({"plc_ip": " 10.1.1.5 ", "machines": ["1"]}, path)
 
         self.assertEqual(

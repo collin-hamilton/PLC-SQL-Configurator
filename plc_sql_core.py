@@ -14,13 +14,6 @@ CONNECTION_STRING_ENV_VAR = "PLC_SQL_CONNECTION_STRING"
 
 DEFAULT_CONFIG_FILE = BASE_DIR / "config.json"
 DEFAULT_MACHINES = ("489", "499", "896", "495", "498", "897")
-DEFAULT_CONNECTION_STRING = (
-    "DRIVER={ODBC Driver 18 for SQL Server};"
-    "SERVER=USMMFVDI00005\\MES_SERVER_2025;"
-    "DATABASE=MES_Master;"
-    "Trusted_Connection=yes;"
-    "Encrypt=no;"
-)
 
 RUN_START = dt_time(6, 30)
 RUN_END = dt_time(22, 30)
@@ -36,8 +29,8 @@ def get_config_path(path: str | os.PathLike[str] | None = None) -> Path:
 
 
 def get_connection_string() -> str:
-    """Return the SQL Server connection string from env or the project default."""
-    return os.getenv(CONNECTION_STRING_ENV_VAR, DEFAULT_CONNECTION_STRING)
+    """Return the SQL Server connection string from the environment, or disable collection."""
+    return os.getenv(CONNECTION_STRING_ENV_VAR, "")
 
 
 def _string_list(values: Any) -> list[str]:

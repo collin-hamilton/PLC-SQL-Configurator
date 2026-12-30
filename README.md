@@ -49,11 +49,13 @@ By default, the tools read and write `config.json` beside the scripts. Set
 PLC_SQL_CONFIG=/path/to/config.json python runner.py
 ```
 
-The dashboard SQL connection string defaults to the value in `plc_sql_core.py`.
-Set `PLC_SQL_CONNECTION_STRING` to override it without editing source:
+Set `PLC_SQL_CONNECTION_STRING` in the environment before starting collection.
+The dashboard leaves collection disabled until you supply a connection.
+Use a server certificate trusted by the workstation and a least-privileged account.
+Keep the actual connection string out of source control.
 
 ```sh
-PLC_SQL_CONNECTION_STRING="DRIVER={ODBC Driver 18 for SQL Server};SERVER=...;" python runner.py
+PLC_SQL_CONNECTION_STRING="DRIVER={ODBC Driver 18 for SQL Server};SERVER=sql.example.com;DATABASE=Example;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=no;" python runner.py
 ```
 
 ## Running The Tag Browser
@@ -78,7 +80,7 @@ launch `python runner.py`. the dashboard loads the same `config.json` created by
 the browser. the window shows the current plc ip and a machine selector. each
 machine can have a different set of tags associated with it. once the run button
 is pressed a background thread begins polling the plc and writing data to the sql
-database defined by `PLC_SQL_CONNECTION_STRING` or the default connection string.
+database defined by `PLC_SQL_CONNECTION_STRING`.
 
 ### runtime schedule
 
